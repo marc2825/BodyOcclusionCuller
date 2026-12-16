@@ -83,6 +83,30 @@ try:
     assert bpy.ops.underwhere.analyze() == {'FINISHED'}
     assert workflow.read_report(settings)['counts'] == {'REVIEW': 6}
     checks.append('installed_culling_assumption_refusal')
+    settings = fixtures.square_grid()
+    assert bpy.ops.underwhere.analyze() == {'FINISHED'}
+    settings.face_index = 5
+    assert bpy.ops.underwhere.override(action='HIDE', selected=False) == {'FINISHED'}
+    assert workflow.read_report(settings)['regions'][0]['faces'] == [5]
+    assert bpy.ops.underwhere.health() == {'FINISHED'}
+    assert bpy.ops.underwhere.crossings() == {'FINISHED'}
+    assert workflow.read_report(settings)['experiment']['reason'] == 'SCOPE'
+    checks.append("installed_diagnostics")
+    assert bpy.ops.underwhere.output_method(method='FACE') == {'FINISHED'}
+    assert bpy.ops.underwhere.apply(deleted=True) == {'FINISHED'}
+    settings.extended_recheck = True
+    assert bpy.ops.underwhere.recheck(actual=True) == {'FINISHED'}
+    assert workflow.read_report(settings)['recheck']['lost'] == [5]
+    checks.append("installed_exact_copy_recheck")
+    extended = OUT / "review_counts.json"
+    assert bpy.ops.underwhere.export(filepath=str(extended), aggregates=True) == {'FINISHED'}
+    summary = json.loads(extended.read_text())
+    assert summary["review"]["last_recheck"]["lost_faces"] == 1
+    assert 'examples' not in extended.read_text() and 'source_polygons' not in extended.read_text()
+    checks.append("installed_optional_counts")
+    assert settings.poses.level == 'NORMAL'
+    assert bpy.ops.underwhere.test_poses.get_rna_type().identifier == 'UNDERWHERE_OT_test_poses'
+    checks.append("installed_fixed_pose_registration")
     addon_utils.disable(module, default_set=True)
     assert not hasattr(bpy.types.Scene, "underwhere")
     addon_utils.enable(module, default_set=True)

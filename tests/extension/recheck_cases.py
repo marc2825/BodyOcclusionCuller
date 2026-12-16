@@ -107,3 +107,41 @@ class OutsideIn(unittest.TestCase):
         self.assertTrue(check["limited"])
         self.assertEqual((check["rays"], check["ignored"]), (3, 12))
         self.assertGreater(check["changed"], 0)
+
+    def test_same_cameras_and_redacted_optional_summary(self):
+        from underwhere.core.reports import review_summary
+        s = fx.square_grid()
+        workflow.run_sync(bpy.context, s)
+        for i in (0, 10):
+            s.face_index = i
+            bpy.ops.underwhere.override(action='HIDE', selected=False)
+        first = recheck.check(bpy.context, s, extended=True)
+        self.assertEqual(first["lost"], [0])
+        report = workflow.read_report(s)
+        self.assertEqual(shared_report(report)["schema_version"], "1.2.0")
+        self.assertNotIn("review", shared_report(report))
+        summary = review_summary(report)
+        self.assertEqual(summary["schema_version"], "1.8.0")
+        self.assertEqual(summary["review"]["affected_faces"], 1)
+        self.assertEqual(summary["review"]["last_recheck"]["lost_faces"], 1)
+        text = json.dumps(summary)
+        for name in ("Grid", "Away", "witness", "point", "examples", "preview_vertices", "direction"):
+            self.assertNotIn('"'+name+'"', text)
+        bpy.ops.underwhere.output_method(method='FACE')
+        second = recheck.check(bpy.context, s, extended=True)
+        self.assertEqual(second["lost"], [0, 10])
+        self.assertEqual(first["frames"][0]["rays"], second["frames"][0]["rays"])
+        self.assertEqual(first["examples"][0], second["examples"][0])
+
+    def test_edit_during_check_cannot_publish(self):
+        _, shell, s = fx.setup()
+        workflow.run_sync(bpy.context, s)
+        revision = s.result_json
+        steps = recheck.prepare(bpy.context, s, False, True, interactive=True)
+        next(steps)
+        shell.location.x += .1
+        bpy.context.view_layer.update()
+        with self.assertRaises(adapter.InputError):
+            list(steps)
+        self.assertEqual(revision, s.result_json)
+        self.assertNotIn("recheck", workflow.read_report(s))

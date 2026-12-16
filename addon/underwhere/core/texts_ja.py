@@ -458,4 +458,8 @@ JA = {
     "The last recheck found missing visible faces. Inspect them in Review.": "前回の再検査で見えていた面が消えました。「確認」で調べてください。",
     "Recheck latest copy": "最新のコピーを再検査",
     "Self-occlusion experiment": "自己遮蔽の実験",
+    "Fixed pose checks": "固定ポーズの検査",
+    "Inspect the last fixed pose checks for possible exposure or unsure faces.": "前回の固定ポーズ検査で露出の可能性や要確認の面がありました。「固定ポーズの検査」で確認してください。",
+    "More rays (slower)": "光線を増やす（低速）",
+    "Add review counts (summary 1.8)": "確認の集計値を追加（概要1.8）",
 }

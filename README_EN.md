@@ -13,11 +13,11 @@ UnderWhere samples the inspected poses and shows which Body faces are candidates
 
 Pink means **Marked to hide**. Shared vertices can keep those faces in the output. Select them in **Review**, and check the latest copy before export. Clothing fit and weights stay unchanged.
 
-> Tested on Blender 5.2.3 LTS for Windows.
+> This branch contains the 1.8.0 development build. Automated tests ran on Blender 5.2.3 LTS under Linux / WSL. Windows checks for this build are pending.
 
 ## Installation
 
-Download the Extension ZIP from [GitHub Releases](https://github.com/marc2825/BodyOcclusionCuller/releases), then install it in Blender via **Preferences → Get Extensions → Install from Disk**. Do not extract the ZIP file.
+Download the Extension ZIP from [GitHub Releases](https://github.com/marc2825/BodyOcclusionCuller/releases), then install it in Blender via **Preferences → Get Extensions → Install from Disk**. For this development version, build the ZIP using the commands below. Leave it zipped.
 
 In the 3D Viewport, press **N** to open the sidebar and select the UnderWhere tab.
 
@@ -29,13 +29,12 @@ The sidebar has three steps: **Set up**, **Review** and **Export**. It follows B
 2. **Review:** the verdict colours appear, beside the Body or on the Body itself, as you choose. Green faces are hideable, blue faces are visible, and yellow faces are unsure. Follow **Next steps** and choose **Keep** or **Hide** for the unsure faces.
 3. **Export:** press **Create masked copy**, or **Create copy with faces removed** for FBX export to VRChat.
 
-In **Review**, use **Mesh health** to inspect geometry and **Problem regions** to select neighboring faces with the same evidence. Openings such as cuffs may be intentional.
+### Before exporting
 
-After export preparation, use **Recheck latest copy** and inspect changes under **Review → Independent recheck**.
-
-**By face** removes requested faces even at shared vertices. **By vertex** remains the default.
-
-Self-occlusion is an optional diagnostic. It never adds faces to the output.
+- Use **Mesh health** to inspect geometry and **Problem regions** to select neighboring faces with the same evidence. Openings such as cuffs may be intentional.
+- Compare face and triangle counts under **Removal by method**. The default is **By vertex**. **By face** removes every requested face, even at shared vertices. This can leave visible holes.
+- Use **Recheck latest copy**, then inspect missing and newly visible faces in **Review → Independent recheck**. Choose **More rays** for a final check.
+- On supported rigs, try [Fixed pose checks](docs/user/POSES.md). Both fixed poses and the self-occlusion experiment leave output choices unchanged.
 
 For more details, see the [User Guide](docs/user/OVERVIEW_EN.md). Japanese: [操作ガイド](docs/user/QUICKSTART_JA.md).
 

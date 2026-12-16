@@ -12,7 +12,7 @@ from . import blender_adapter as adapter, regions
 from .analysis import analyze_steps
 from .core.contracts import output_plan, removal_counts
 from .core.contracts import aggregate, finding, CANDIDATE, KEEP, REVIEW
-from .core.reports import shared_report
+from .core.reports import review_summary, shared_report
 
 LIVE_RUNS = set()
 BUSY = set()
@@ -369,7 +369,7 @@ def run_sync(context, settings):
         BUSY.discard(scene_key(context.scene))
 
 
-def export_report(context, settings, path, *, private=False):
+def export_report(context, settings, path, *, private=False, aggregates=False):
     report = fresh_report(context, settings)
     destination = Path(bpy.path.abspath(path)).resolve()
     if destination.suffix.lower() != ".json":
@@ -378,6 +378,7 @@ def export_report(context, settings, path, *, private=False):
     if destination.is_relative_to(package):
         raise adapter.InputError("Do not write reports inside the installed Extension")
     # File browser handles overwrite confirmation; serialize before opening.
-    payload = json.dumps(report if private else shared_report(report), ensure_ascii=False, indent=2, allow_nan=False)
+    summarize = review_summary if aggregates else shared_report
+    payload = json.dumps(report if private else summarize(report), ensure_ascii=False, indent=2, allow_nan=False)
     destination.write_text(payload, encoding="utf-8")
     return destination

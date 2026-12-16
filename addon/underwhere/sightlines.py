@@ -113,9 +113,20 @@ def _directions():
         yield Vector((r*math.cos(a), r*math.sin(a), z))
 
 
-def scan(state, hidden, retained=None, limit=RAY_LIMIT):
+def scan(state, hidden, retained=None, limit=RAY_LIMIT, *, requested=None):
+    iterator = scan_steps(state, hidden, retained, limit, requested=requested)
+    while True:
+        try:
+            next(iterator)
+        except StopIteration as done:
+            return done.value
+
+
+def scan_steps(state, hidden, retained=None, limit=RAY_LIMIT, *, requested=None):
     body = state["body"]
-    triangles = [(i, tri) for i, tri in body["triangles"] if i in hidden]
+    # Use the same cameras across methods for an unchanged set of requests.
+    targets = hidden if requested is None else requested
+    triangles = [(i, tri) for i, tri in body["triangles"] if i in targets] if hidden else []
     stats = dict(triangles=len(triangles), sampled=0, rays=0, changed=0, windows=0,
                  ignored=0, limited=False, examples={}, behind=set())
     if not triangles:
@@ -128,6 +139,8 @@ def scan(state, hidden, retained=None, limit=RAY_LIMIT):
     stats.update(sampled=len(probes), ignored=scene.ignored, windows=len(openings),
                  limited=capped or len(probes) < len(triangles) or per < len(openings)+len(directions))
     for k, (_, tri) in enumerate(probes):
+        if k % 64 == 0:
+            yield k/len(probes)
         a, b, c = (Vector(body["vertices"][i]) for i in tri)
         point = .23*a + .36*b + .41*c
         targets = [(p-point).normalized() for p in openings]

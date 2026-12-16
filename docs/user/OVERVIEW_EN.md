@@ -4,7 +4,7 @@ UnderWhere is the Blender extension; BodyOcclusionCuller is its source repositor
 
 A Blender Extension that finds body faces hidden under clothing and produces a mask, or a copy with those faces removed. The original Body is never modified. Results are finite-sample candidates for the poses you inspect, not a guarantee for every pose or view.
 
-Tested on Blender 5.2.3 LTS (Windows). The interface follows Blender's language setting (English or Japanese).
+The 1.8.0 development build was tested on Blender 5.2.3 LTS (Linux / WSL). The interface follows Blender's language setting (English or Japanese).
 
 ## Install
 
@@ -40,17 +40,31 @@ The Mask and standard deletion outputs remove a vertex only when all its inciden
 
 **View ray** aligns the view and frame with one recorded sample. It may cross the Body or hit an uncertain material. Moving clothing, outfit changes and untested expressions can expose more skin. Remove moving parts from the clothing list and analyze again if you do not want to rely on them. If none remain, check by hand.
 
+### Data on copies
+
 On a deleted copy, UnderWhere checks retained points, edges, faces and corners against the original. It restores custom normals and checks shape keys, weights, UVs, colours, materials and sharp boundaries. A failed check cancels creation. Inspect automatic shading and loose edges after FBX export.
+
+### Inspect geometry and regions
 
 Use **Review → Mesh health** to check the current pose. Select affected faces or go to a generated Solidify face. Open loops can be intentional. Check duplicate or collapsed surfaces, winding, non-manifold edges, possible self-intersections between nonadjacent faces and Body/clothing intersections. An overlap alone cannot establish visible poke-through. Verdicts stay unchanged.
 
 Open **Problem regions** to inspect existing mask issues, review faces, intersections and missed manual hides in priority and area order. Visit the representative frame or ray, then return to the starting frame to select faces. Check affected faces and changes before confirming a batch edit. Intersections alone cannot establish visible poke-through.
 
-In **Review → Independent recheck**, check the plan or the latest copy against the whole unmasked Body. Inspect lost faces, manual hides and newly revealed faces, then follow an example ray. Per frame the check uses at most 32,768 outside-in rays and up to 32 rim targets. Geometry is two-sided and unverified clothing materials are ignored. False alarms and missed openings are possible even with no reported change. Repeat after editing the copy.
+### Compare and recheck output
+
+In **Review → Independent recheck**, check the plan or the latest copy against the whole unmasked Body. Inspect lost faces, manual hides and newly revealed faces, then follow an example ray. For identical requests, the two methods use matching viewpoints. The standard check uses up to 32,768 rays per frame and 32 rim targets. **More rays** splits a budget of about one million rays across the sampled frames. Use Esc or **Cancel** to stop. Geometry is two-sided and unverified clothing materials are ignored. False alarms and missed openings are possible even with no reported change. Repeat after editing the copy.
 
 When creating a new plan, compare **By vertex** (default) and **By face** under **Removal by method**. By face cuts every requested face on a copy, including those sharing vertices. Inspect **After output** and recheck for holes. Masked copies and existing mask repairs use the vertex method. Analyze resets the method.
 
+### Optional experiments
+
 Open **Self-occlusion experiment** under **Review** to locate recorded rays crossing the Body in the current pose. A new plan with one pose, one closed Body, opaque two-sided materials, no shape keys and no manual choices can also preview faces screened by fixed keepers. Limits are 8,192 Body faces and 250,000 extra classification rays. Any detected loss or budget overrun suppresses the preview. Trial faces never change output.
+
+Use **Review → Fixed pose checks** to test the faces the output hides on disposable copies of a skinned Body and clothing. Check the nine bone names, then choose one or all ten poses at moderate or stress level. This leaves the original pose and output unchanged. Physics and VRChat runtime behavior are outside this test. See [rig requirements and controls](POSES.md).
+
+### Sharing the results
+
+The default summary keeps the previous format. **Add review counts** opts into summary 1.8, with counts for requested faces, regions, shared-vertex residuals and the last recheck. This adds no face IDs, rays, object names or coordinates. Keep full diagnostics private because they contain geometry.
 
 ## Export
 

@@ -27,7 +27,7 @@
 
 - 自己遮蔽の試行表示を追加しました。独立視線で消失する場合があり、自動出力への適用は保留です。
 - カメラの距離などで視点の範囲を指定し、その範囲から見えないことを確かめられた面だけを隠す
-- ポーズの範囲を指定し、検査していないポーズで見える可能性がある面を事前に示す
+- 固定10姿勢の追加検査は限定リグに対応しました。動作途中の露出や異なるリグでの挙動を検証します。
 - 細い開口部から見える面を、少ない計算で見つける
 
 ## 予定していないこと
@@ -66,7 +66,7 @@ The current verdicts are candidates based on a finite number of samples in the i
 
 - Self-occlusion trials remain diagnostic due to loss of visible skin on independent rays.
 - Specify a range of viewpoints, for example by camera distance, and hide only faces confirmed to be unseen from that range
-- Specify a range of poses, and show in advance the faces that may become visible in poses that were not inspected
+- Check other rigs and transitions beyond the ten optional test poses
 - Find faces visible through narrow openings with less computation
 
 ### Not planned

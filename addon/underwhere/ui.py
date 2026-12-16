@@ -373,7 +373,11 @@ STEPS = [
 ]
 
 
+from . import poses_ui
+
+
 class UNDERWHERE_Settings(PropertyGroup):
+    poses: PointerProperty(type=poses_ui.PoseSettings)
     body: PointerProperty(name="Body", type=bpy.types.Object, poll=mesh_poll, update=input_changed,
                           description="The avatar's body mesh. It is never changed",
                           translation_context=CTX)
@@ -424,6 +428,8 @@ class UNDERWHERE_Settings(PropertyGroup):
     cancel_requested: BoolProperty(options={'SKIP_SAVE'})
     ui_step: EnumProperty(name="Step", items=STEPS, default='SETUP', translation_context=CTX)
     region_index: IntProperty(name="Region", min=1, default=1, options={'SKIP_SAVE'}, translation_context=CTX)
+    extended_recheck: BoolProperty(name="More rays (slower)", default=False,
+                                   translation_context=CTX, options={'SKIP_SAVE'})
     example_index: IntProperty(name="Example", min=1, default=1, options={'SKIP_SAVE'}, translation_context=CTX)
     face_index: IntProperty(name="Face", min=0, translation_context=CTX)
     selection_target: EnumProperty(name="Select on", translation_context=CTX, items=[
@@ -1165,14 +1171,17 @@ class UNDERWHERE_OT_export(SafeOperator, Operator, ExportHelper):
     bl_description = "Save a summary without mesh coordinates, connectivity, object or material names, or personal paths"
     filename_ext = ".json"
     filter_glob: StringProperty(default="*.json", options={'HIDDEN'})
-    private: BoolProperty(name="Include full diagnostics (contains mesh data)", default=False,
+    aggregates: BoolProperty(name="Add review counts (summary 1.8)", default=False,
+                             translation_context=CTX, options={'SKIP_SAVE'})
+    private: BoolProperty(name="Include full diagnostics (contains mesh data)", default=False, options={'SKIP_SAVE'},
                           translation_context=CTX,
                           description="Includes purchased mesh geometry and names; never attach it to a public issue")
 
     def execute(self, context):
         try:
             self.available(context)
-            workflow.export_report(context, context.scene.underwhere, self.filepath, private=self.private)
+            workflow.export_report(context, context.scene.underwhere, self.filepath,
+                                   private=self.private, aggregates=self.aggregates)
             return {'FINISHED'}
         except Exception as exc:
             return self.fail(context, exc)
@@ -1435,6 +1444,10 @@ def missed_message(feedback):
 
 
 def output_warnings(report, feedback):
+    checks = report.get("fixed_pose_checks")
+    if checks and checks["key"][:2] == (report["run_id"], report["output_verification"]["plan_digest"]):
+        if any(row["visible"] or row["unsure"] for row in checks["rows"]):
+            yield {"text": t("Inspect the last fixed pose checks for possible exposure or unsure faces."), "actions": []}
     if report.get("recheck", {}).get("lost"):
         yield {"text": t("The last recheck found missing visible faces. Inspect them in Review."), "actions": []}
     missed = missed_message(feedback)
@@ -2181,10 +2194,19 @@ class UNDERWHERE_PT_occlusion(ResultPanel, Panel):
         occlusion_ui.draw(stale_guard(self.layout, context.scene.underwhere), context, current_report(context))
 
 
+class UNDERWHERE_PT_test_poses(ResultPanel, Panel):
+    bl_label = "Fixed pose checks"
+    bl_idname = "UNDERWHERE_PT_test_poses"
+    bl_options = {'DEFAULT_CLOSED'}
+
+    def draw(self, context):
+        poses_ui.draw(stale_guard(self.layout, context.scene.underwhere), context, current_report(context))
+
+
 # Optional tools reuse the editor's selection and error handling.
 from . import health_ui, occlusion_ui, output_ui, recheck_ui, regions_ui
 
-FEATURES = (health_ui, occlusion_ui, output_ui, recheck_ui, regions_ui)
+FEATURES = (health_ui, poses_ui, occlusion_ui, output_ui, recheck_ui, regions_ui)
 CLASSES = (
     *(cls for module in FEATURES for cls in module.CLASSES),
 
@@ -2199,7 +2221,8 @@ CLASSES = (
     UNDERWHERE_UL_occluders, UNDERWHERE_UL_issues,
     UNDERWHERE_PT_main, UNDERWHERE_PT_inputs, UNDERWHERE_PT_inspection, UNDERWHERE_PT_options,
     UNDERWHERE_PT_materials, UNDERWHERE_PT_advanced, UNDERWHERE_PT_results, UNDERWHERE_PT_review,
-    UNDERWHERE_PT_reasons, UNDERWHERE_PT_faces, UNDERWHERE_PT_health, UNDERWHERE_PT_regions, UNDERWHERE_PT_recheck, UNDERWHERE_PT_occlusion, UNDERWHERE_PT_output,
+    UNDERWHERE_PT_reasons, UNDERWHERE_PT_faces, UNDERWHERE_PT_health, UNDERWHERE_PT_regions,
+    UNDERWHERE_PT_recheck, UNDERWHERE_PT_occlusion, UNDERWHERE_PT_test_poses, UNDERWHERE_PT_output,
 )
 
 HANDLERS = [(bpy.app.handlers.load_pre, stop_jobs), (bpy.app.handlers.load_post, on_load),

@@ -2,6 +2,22 @@
 
 Blender 5.2.3 LTS、Linux（WSL）、CPython 3.11 を使用。GUI は破棄用のウィンドウで自動操作し、ソフトウェア描画を使いました。起動時に EGL の警告が出る環境です。実機の Windows、Unity、VRChat での表示や人による操作性評価は未確認です。
 
+## 1.8.0
+
+単体 17 件、統合 141 件、ZIP 導入 13 項目、通常 GUI 18 項目、追加 GUI 11 項目。検査中の編集、Esc 相当の中止要求、Undo・Redo、失効、リグの非破壊性、日英のパネルを検査。10 姿勢を標準と強めで検査し、制約・ドライバー・誤った割り当てを拒否。合成格子 30,976 面の腕上げは 2.773 秒（全露出）、右脚上げは 5.067 秒（露出なし）、各 3 回の中央値。旧版が保存したシーンを別プロセスで読み込んで指定の継承と古い結果の失効を確認しました。
+
+性能再現用の 34 条件で従来の頂点方式のチェックサムが 1.2.0 と一致しました。全候補の 30,976 面で計画 0.033 秒、解析 5.099 秒、残す 0.700 秒、隠す 0.761 秒。16,384 面の 2 状態マスク検査は 5.151 → 4.439 秒。小さい形状では速度差が小さく、144 面の隠す操作は 0.0068 → 0.0076 秒でした。実行環境により変動します。
+
+追加の再現手順です。GUI 試験は新規の破棄用ウィンドウで実行し、自動終了します。`OLD_ROOT` は旧版の展開先、`FILE` はまだ存在しない一時ファイル名（拡張子 `.blend`）です。
+
+```sh
+"$BLENDER" -b --factory-startup --offline-mode --python-exit-code 1 --python scripts/extension/benchmark_review.py
+"$BLENDER" -b --factory-startup --offline-mode --python-exit-code 1 --python scripts/extension/benchmark_poses.py
+"$BLENDER" -b --factory-startup --offline-mode --python-exit-code 1 --python scripts/extension/check_upgrade.py -- write "$OLD_ROOT" "$FILE"
+"$BLENDER" -b --factory-startup --offline-mode --python-exit-code 1 --python scripts/extension/check_upgrade.py -- read . "$FILE"
+"$BLENDER" --factory-startup --offline-mode --python tests/extension/gui_pose_smoke.py
+```
+
 ## 1.7.0
 
 単体 17 件、統合 128 件、ZIP 9 項目、GUI 18 項目を通過。`overhang.py` の中央 4 面は、上板の幅が違う 2 例とも衣装を抜けた全 16 本が固定面に当たる。独立な 8 三角形 × 9 × 9 の光線では狭い例で 340 本、広い例で 0 本で手前の面が消え、別の身体面が見えた。全体の試行は各 3,816 本、どちらも 16 面増。再検査で狭い例を棄却し、広い例だけ選択可能。自動追加 0 面。3 回中央値でそれぞれ約 6 ms。30,976 面は診断のみ（0.745 秒）。
