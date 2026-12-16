@@ -87,6 +87,7 @@ ERROR_TEXT = {
     "BODY_MESH_REQUIRED": "Choose a mesh as the Body.",
     "BODY_PART_REQUIRED": "Remove the empty entries from the Body parts.",
     "OCCLUDER_MESH_REQUIRED": "Add at least one clothing mesh, and remove empty entries.",
+    "SHARED_BODY_MESH": "Body parts share a mesh. Make each mesh single-user before analysis.",
     "DUPLICATE_OBJECT": "An object is listed twice. The Body and its parts cannot also be clothing.",
     "MULTI_BODY_AUDIT_UNSUPPORTED": "Checking an existing mask works on one Body object at a time.",
     "EMPTY_OR_NON_MESH": "{name} is not a mesh with faces.",
@@ -262,7 +263,7 @@ def draw_comparison(context, settings, report):
 def display_changed(self, context):
     """Move the colours to the newly chosen place."""
     scene = getattr(context, "scene", None)
-    if scene is None or not comparison_shown(scene):
+    if scene is None or workflow.scene_key(scene) in workflow.BUSY or not comparison_shown(scene):
         return
     try:
         if editing_comparison(context):
@@ -278,7 +279,8 @@ def overlay_style_changed(self, context):
 
 def preview_filter_changed(self, context):
     scene = getattr(context, "scene", None)
-    if scene is None or self.preview_mode != 'CLASSIFY' or not comparison_shown(scene):
+    if (scene is None or workflow.scene_key(scene) in workflow.BUSY or
+            self.preview_mode != 'CLASSIFY' or not comparison_shown(scene)):
         return
     try:
         was_selecting = editing_comparison(context)
@@ -296,6 +298,8 @@ def select_body_faces(context, settings, indices):
     import bmesh
     layout = body_layout(settings)
     objects = [obj for obj, _ in layout]
+    if len({obj.data for obj in objects}) != len(objects):
+        raise adapter.InputError("SHARED_BODY_MESH")
     if context.mode == 'EDIT_MESH':
         # Leaving the comparison is harmless; any other mesh may hold user edits.
         if context.edit_object not in objects and not editing_comparison(context):
@@ -402,7 +406,7 @@ class UNDERWHERE_Settings(PropertyGroup):
     ], update=input_changed)
     frames: StringProperty(name="Frames", default="1, 10, 20", update=input_changed, translation_context=CTX,
                            description="Frame numbers separated by commas")
-    issues: CollectionProperty(type=UNDERWHERE_Issue)
+    issues: CollectionProperty(type=UNDERWHERE_Issue, options={'SKIP_SAVE'})
     issue_index: IntProperty(update=issue_changed)
     preset: EnumProperty(name="Detail", translation_context=CTX, items=[
         ('QUICK', "Fast", "Coarse sampling for a quick first look"),
@@ -580,9 +584,11 @@ class UNDERWHERE_OT_preflight(SafeOperator, Operator):
 
     def execute(self, context):
         key = workflow.scene_key(context.scene)
+        acquired = False
         try:
             self.available(context)
             workflow.BUSY.add(key)
+            acquired = True
             s = context.scene.underwhere
             state, _ = adapter.snapshot(context, s)
             verdicts = Counter(m["verdict"] for o in state["occluders"] for m in o["materials"]
@@ -594,6 +600,7 @@ class UNDERWHERE_OT_preflight(SafeOperator, Operator):
                 "mask_warning": existing_mask_warning(s.mode, state["existing_mask"],
                                                       len(state["body"]["polygons"])),
             }
+            workflow.PREFLIGHT_GUARDS[key] = workflow.guard(context, s)
             s.notice = json.dumps(notice)
             s.status = "Preflight OK"
             lines = preflight_lines(notice)
@@ -603,7 +610,8 @@ class UNDERWHERE_OT_preflight(SafeOperator, Operator):
         except Exception as exc:
             return self.fail(context, exc)
         finally:
-            workflow.BUSY.discard(key)
+            if acquired:
+                workflow.BUSY.discard(key)
 
 
 class UNDERWHERE_OT_analyze(SafeOperator, Operator):
@@ -652,6 +660,7 @@ class UNDERWHERE_OT_analyze(SafeOperator, Operator):
         if getattr(self, '_cleaned', False):
             return
         self._cleaned = True
+        owns_iterator = self._iterator is not None
         try:
             if self._iterator:
                 self._iterator.close()
@@ -666,7 +675,7 @@ class UNDERWHERE_OT_analyze(SafeOperator, Operator):
                     pass
                 self._timer = None
             key = getattr(self, '_key', None)
-            if workflow.MODAL_OWNERS.get(key) == getattr(self, '_token', None):
+            if owns_iterator and workflow.MODAL_OWNERS.get(key) == getattr(self, '_token', None):
                 workflow.MODAL_OWNERS.pop(key, None)
                 workflow.BUSY.discard(key)
             if self in JOBS:
@@ -1119,11 +1128,13 @@ class UNDERWHERE_OT_apply(SafeOperator, Operator):
 
     def execute(self, context):
         key = workflow.scene_key(context.scene)
+        acquired = False
         try:
             self.available(context)
             s = context.scene.underwhere
             report = workflow.fresh_report(context, s)
             workflow.BUSY.add(key)
+            acquired = True
             began = time.perf_counter()
             output = adapter.apply_duplicate(context, s, report, deleted=self.deleted)
             output["seconds"] = time.perf_counter() - began
@@ -1136,7 +1147,8 @@ class UNDERWHERE_OT_apply(SafeOperator, Operator):
         except Exception as exc:
             return self.fail(context, exc)
         finally:
-            workflow.BUSY.discard(key)
+            if acquired:
+                workflow.BUSY.discard(key)
 
 
 class UNDERWHERE_OT_select_output(SafeOperator, Operator):
@@ -1176,6 +1188,14 @@ class UNDERWHERE_OT_export(SafeOperator, Operator, ExportHelper):
     private: BoolProperty(name="Include full diagnostics (contains mesh data)", default=False, options={'SKIP_SAVE'},
                           translation_context=CTX,
                           description="Includes purchased mesh geometry and names; never attach it to a public issue")
+
+    def invoke(self, context, event):
+        try:
+            self.available(context)
+            workflow.fresh_report(context, context.scene.underwhere)
+            return ExportHelper.invoke(self, context, event)
+        except Exception as exc:
+            return self.fail(context, exc)
 
     def execute(self, context):
         try:
@@ -1379,7 +1399,7 @@ def summary_line(report):
 
 
 KNOWN_STATUS = ("READY", "Choose Body and occluders", "Analyzing", "Cancelled", "CHECK", "STALE",
-                "Preflight OK", "Frame ", "Build ", "Sample ", "Face ")
+                "Preflight OK", "Frame ", "Build ", "Sample ")
 
 
 def status_view(context, settings, report):
@@ -1990,6 +2010,8 @@ def on_load(_):
     workflow.LIVE_RUNS.clear()
     workflow.LIVE_GUARDS.clear()
     workflow.REPORT_CACHE.clear()
+    workflow.PREFLIGHT_GUARDS.clear()
+    workflow.RETURN_PREVIEWS.clear()
     workflow.BUSY.clear()
     workflow.DIRTY.clear()
     for scene in bpy.data.scenes:
@@ -2013,7 +2035,7 @@ def migrate_settings(scene):
             material.underwhere_assume_opaque = bool(material['obma_assume_opaque'])
             del material['obma_assume_opaque']
     settings = scene.underwhere
-    if settings.body or settings.occluders:
+    if settings.body or settings.occluders or settings.extra_bodies:
         return
     source_key = next((key for key in ('body_occlusion_mask', 'obma_beta') if scene.get(key)), None)
     if source_key is None:
@@ -2031,8 +2053,11 @@ def migrate_settings(scene):
             if source_key == 'obma_beta' and name in ('spatial_step', 'touch_tolerance'):
                 value *= scene.unit_settings.scale_length
             settings[name] = value
-    for item in legacy.get('occluders', []):
-        settings.occluders.add().object = item.get('object')
+    for name in ('occluders', 'extra_bodies'):
+        for item in legacy.get(name, []):
+            getattr(settings, name).add().object = item.get('object')
+    if settings.extra_bodies and 'use_extra_bodies' not in legacy:
+        settings.use_extra_bodies = True
     settings.status = "STALE: settings migrated to UnderWhere; Analyze again"
     adapter.clear_preview(scene)
     del scene[source_key]
@@ -2077,8 +2102,10 @@ def on_update(scene, depsgraph):
     key = workflow.scene_key(scene)
     if key in workflow.BUSY or not hasattr(scene, "underwhere"):
         return
-    if not scene.underwhere.result_json:
+    if not scene.underwhere.result_json and key not in workflow.PREFLIGHT_GUARDS:
         return
+    if scene.underwhere.result_json:
+        workflow.invalidate_edited_copy(scene, depsgraph)
     # Pixel payloads are not part of the lightweight material graph hash.
     # Any image/texture update conservatively expires the session, including
     # dependencies buried in a color node group.
@@ -2119,6 +2146,7 @@ def on_update(scene, depsgraph):
         return False
 
     if any(relevant(u) for u in depsgraph.updates):
+        workflow.PREFLIGHT_GUARDS.pop(key, None)
         workflow.DIRTY.add(key)
 
 
@@ -2131,7 +2159,12 @@ def freshness_timer():
             key = workflow.scene_key(context.scene)
             s = context.scene.underwhere
             workflow.discard_legacy_report(s)
+            if (key not in workflow.BUSY and s.status == "Preflight OK"
+                    and workflow.PREFLIGHT_GUARDS.get(key) != workflow.guard(context, s)):
+                s.notice = ""
+                s.status = "CHECK: inputs updated; verified on next operation"
             if s.result_json and key not in workflow.BUSY:
+                workflow.invalidate_edited_copy(context.scene)
                 try:
                     report = workflow.read_report(s)
                 except adapter.InputError as exc:
@@ -2274,6 +2307,8 @@ def unregister():
     workflow.LIVE_RUNS.clear()
     workflow.REPORT_CACHE.clear()
     workflow.LIVE_GUARDS.clear()
+    workflow.PREFLIGHT_GUARDS.clear()
+    workflow.RETURN_PREVIEWS.clear()
     workflow.BUSY.clear()
     workflow.DIRTY.clear()
     for scene in bpy.data.scenes:

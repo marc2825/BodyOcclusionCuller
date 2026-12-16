@@ -68,27 +68,56 @@ def _spread(items, count):
     return [items[j * len(items) // count] for j in range(count)]
 
 
+def _rim_segments(geo):
+    """Join consecutive straight rim edges before looking for an opposite rim."""
+    incidence = Counter(tuple(sorted((a, b))) for poly in geo["polygons"]
+                        for a, b in zip(poly, poly[1:] + poly[:1]))
+    boundary = {edge for edge, n in incidence.items() if n == 1}
+    adjacent = {}
+    for a, b in boundary:
+        adjacent.setdefault(a, []).append(b)
+        adjacent.setdefault(b, []).append(a)
+    points = {v: Vector(geo["vertices"][v]) for v in adjacent}
+
+    def extend(a, b):
+        axis = (points[b] - points[a]).normalized()
+        while len(adjacent[b]) == 2:
+            u, v = adjacent[b]
+            c = u if v == a else v
+            edge = (min(b, c), max(b, c))
+            if edge not in boundary or axis.dot((points[c]-points[b]).normalized()) < .999999:
+                break
+            boundary.remove(edge)
+            a, b = b, c
+        return points[b]
+
+    for a, b in sorted(boundary):
+        if (a, b) in boundary:
+            boundary.remove((a, b))
+            yield extend(b, a), extend(a, b)
+
+
 def windows(objects, limit=WINDOW_LIMIT):
     """Aim between nearby rim edges, even on separate boundary components."""
     edges = []
+    limited = False
     for obj in objects:
-        geo = obj.get("opening_geometry", obj)
-        incidence = Counter(tuple(sorted((a, b))) for poly in geo["polygons"]
-                            for a, b in zip(poly, poly[1:] + poly[:1]))
-        for (a, b), n in incidence.items():
-            if n == 1:
-                p, q = Vector(geo["vertices"][a]), Vector(geo["vertices"][b])
-                if p != q:
-                    edges.append(((p+q)*.5, q-p))
-    if len(edges) < 2:
-        return [], False
+        for p, q in _rim_segments(obj.get("opening_geometry", obj)):
+            if p == q:
+                limited = True
+            else:
+                edges.append(((p+q)*.5, q-p))
+    if len(edges) < 2 or limit <= 0:
+        return [], limited or bool(edges)
     index = KDTree(len(edges))
     for i, (mid, _) in enumerate(edges):
         index.insert(mid, i)
     index.balance()
     pairs = {}
+    neighbors = min(32, len(edges))
+    limited |= neighbors < len(edges)
     for i, (mid, tangent) in enumerate(edges):
-        for _, j, gap in index.find_n(mid, min(8, len(edges))):
+        for _, j, gap in index.find_n(mid, neighbors):
             if i == j or not gap:
                 continue
             other, axis = edges[j]
@@ -97,11 +126,15 @@ def windows(objects, limit=WINDOW_LIMIT):
                 continue
             if abs((other-mid).dot(tangent)) > .4 * gap * tangent.length:
                 continue
+            # Sides meeting at a common endpoint form a wedge, not a slit.
+            if any((mid-other + a*tangent + b*axis).length <= 1e-6*length
+                   for a in (-.5, .5) for b in (-.5, .5)):
+                continue
             pairs[min(i, j), max(i, j)] = (gap/length, (mid+other)*.5, tangent.normalized()*length)
     ranked = sorted(pairs.values(), key=lambda row: row[0])
     # Visit multiple openings before spending the budget along a single slit.
     targets = [mid + t*axis for t in (0, -.36, .36) for _, mid, axis in ranked[:limit]]
-    return targets[:limit], len(targets) > limit
+    return targets[:limit], limited or not targets or len(targets) > limit
 
 
 def _directions():

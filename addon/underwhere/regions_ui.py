@@ -65,12 +65,27 @@ def _members(report, region, chosen):
     return [i for i in region["faces"] if (str(i) in report["overrides"]) == chosen]
 
 
+def _back(context, settings, report):
+    start = report["input"]
+    scene = context.scene
+    if (scene.frame_current, scene.frame_subframe) != (start["frame"], start["subframe"]):
+        scene.frame_set(start["frame"], subframe=start["subframe"])
+    current = workflow.fresh_report(context, settings)
+    if workflow.RETURN_PREVIEWS.pop(workflow.scene_key(scene), None) == current["run_id"]:
+        ui.draw_comparison(context, settings, current)
+
+
 def _view(context, report, region):
     view = getattr(context.space_data, "region_3d", None)
     if not view:
         raise adapter.InputError("Use the 3D View to look at this region.")
     state = report['sampled_states'][region["state"]]
-    context.scene.frame_set(state["frame"], subframe=state["subframe"])
+    scene = context.scene
+    if (scene.frame_current, scene.frame_subframe) != (state["frame"], state["subframe"]):
+        if ui.comparison_shown(scene):
+            workflow.RETURN_PREVIEWS[workflow.scene_key(scene)] = report["run_id"]
+            adapter.clear_preview(scene)
+        scene.frame_set(state["frame"], subframe=state["subframe"])
     ray = region["witness"]
     if ray:
         view.view_location = Vector(ray["point"])
@@ -100,9 +115,7 @@ class UNDERWHERE_OT_region(ui.SafeOperator, Operator):
             if self.action == 'BACK':
                 if context.mode != 'OBJECT':
                     raise adapter.InputError("OBJECT_MODE_REQUIRED")
-                start = report["input"]
-                context.scene.frame_set(start['frame'], subframe=start['subframe'])
-                workflow.fresh_report(context, s)
+                _back(context, s, report)
                 return {'FINISHED'}
             if self.action == 'VIEW':
                 if context.mode != 'OBJECT':

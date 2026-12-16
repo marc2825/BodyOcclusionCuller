@@ -205,6 +205,25 @@ def body_parts(report):
              "vertex_offset": 0, "vertex_count": len(report["preview_vertices"])}]
 
 
+def check_visibility(context, obj):
+    if obj.name not in context.view_layer.objects or not obj.visible_get():
+        raise InputError(f"HIDDEN_INPUT: {obj.name}; make it visible in this view layer")
+    if obj.hide_render:
+        raise InputError(f"RENDER_HIDDEN_INPUT: {obj.name}")
+    if (not getattr(obj, "visible_camera", True) or getattr(obj, "is_holdout", False)
+            or getattr(obj, "is_shadow_catcher", False)):
+        raise InputError(f"CAMERA_VISIBILITY_UNTRUSTED: {obj.name}")
+    layers = [context.view_layer.layer_collection]
+    while layers:
+        layer = layers.pop()
+        layers.extend(layer.children)
+        if obj.name in layer.collection.all_objects and (
+                layer.collection.hide_render or layer.holdout or layer.indirect_only):
+            raise InputError(f"COLLECTION_VISIBILITY_UNTRUSTED: {obj.name}/{layer.name}")
+    if obj.is_instancer:
+        raise InputError(f"INSTANCING_UNSUPPORTED: {obj.name}")
+
+
 def inputs(context, settings):
     if context.mode != 'OBJECT':
         raise InputError("OBJECT_MODE_REQUIRED: switch to Object Mode before analysis/output")
@@ -221,6 +240,8 @@ def inputs(context, settings):
         raise InputError("DUPLICATE_OBJECT: Body cannot also be an occluder")
     if len(set(bodies)) != len(bodies):
         raise InputError("DUPLICATE_OBJECT: a Body part is listed twice")
+    if len({part.data for part in bodies}) != len(bodies):
+        raise InputError("SHARED_BODY_MESH")
     if len(bodies) > 1 and settings.mode == 'AUDIT':
         raise InputError("MULTI_BODY_AUDIT_UNSUPPORTED: Audit one Body object at a time")
     for obj in bodies + occluders:
@@ -228,22 +249,7 @@ def inputs(context, settings):
             raise InputError(f"EMPTY_OR_NON_MESH: {obj.name}")
         if obj.library or obj.data.library or obj.override_library or not obj.is_editable:
             raise InputError(f"LINKED_OR_READ_ONLY: {obj.name}; create a local copy first")
-        if obj.name not in context.view_layer.objects or not obj.visible_get():
-            raise InputError(f"HIDDEN_INPUT: {obj.name}; make it visible in this view layer")
-        if obj.hide_render:
-            raise InputError(f"RENDER_HIDDEN_INPUT: {obj.name}")
-        if (not getattr(obj, "visible_camera", True) or getattr(obj, "is_holdout", False)
-                or getattr(obj, "is_shadow_catcher", False)):
-            raise InputError(f"CAMERA_VISIBILITY_UNTRUSTED: {obj.name}")
-        layers = [context.view_layer.layer_collection]
-        while layers:
-            layer = layers.pop()
-            layers.extend(layer.children)
-            if obj.name in layer.collection.all_objects and (
-                    layer.collection.hide_render or layer.holdout or layer.indirect_only):
-                raise InputError(f"COLLECTION_VISIBILITY_UNTRUSTED: {obj.name}/{layer.name}")
-        if obj.is_instancer:
-            raise InputError(f"INSTANCING_UNSUPPORTED: {obj.name}")
+        check_visibility(context, obj)
         # Judge each axis, not the determinant: FBX imports commonly use object
         # scales such as 0.0001 (determinant 1e-12) with perfectly sized meshes.
         axes = obj.matrix_world.to_3x3()
@@ -353,6 +359,7 @@ def geometry(obj, depsgraph, *, require_correspondence=True):
             "weights": [[(g.group, g.weight) for g in v.groups] for v in obj.data.vertices],
             "modifiers": [rna_values(m) for m in obj.modifiers],
             "source_polygons_digest": digest(source),
+            "source_edges_digest": edge_digest(obj.data),
             "shape_keys": [] if keys is None else [
                 (k.name, k.value, k.mute, k.relative_key.name, coordinates_digest(k.data))
                 for k in keys.key_blocks],
@@ -390,6 +397,13 @@ def occluder_geometry(context, obj):
     result["opening_geometry"] = {"vertices": source["vertices"], "polygons": source["polygons"]}
     result["opening_geometry_policy"] = "PRE_SOLIDIFY_EVALUATED"
     return result
+
+
+def edge_digest(mesh):
+    # Polygon corners omit wire edges, including wires attached to a cut.
+    endpoints = array('i', [0]) * (2 * len(mesh.edges))
+    mesh.edges.foreach_get("vertices", endpoints)
+    return hashlib.sha256(endpoints.tobytes()).hexdigest()
 
 
 def coordinates_digest(points):
@@ -540,6 +554,7 @@ def duplicate_part(context, body, target, report, plan, part, deleted):
             if counts != expected:
                 raise InputError("OUTPUT_EVALUATION_MISMATCH")
             return {"object": duplicate.name, "group": None, "modifier": None, "counts": counts}
+        active = duplicate.vertex_groups.active_index
         group = duplicate.vertex_groups.new(name="UnderWhere_Hide")
         if removed:
             group.add(removed, 1.0, 'REPLACE')
@@ -556,11 +571,15 @@ def duplicate_part(context, body, target, report, plan, part, deleted):
             raise InputError(f"OUTPUT_EVALUATION_MISMATCH: expected {expected}, evaluated {counts}")
         if deleted:
             duplicate.modifiers.remove(mod)
+            duplicate.vertex_groups.remove(group)
+            if duplicate.vertex_groups:
+                duplicate.vertex_groups.active_index = active
             preservation.delete_geometry(duplicate.data, vertices=removed, source=body.data)
             preservation.verify_bindings(body, duplicate)
             counts = evaluated_counts(context, duplicate)
             if counts != expected:
                 raise InputError("DELETED_COPY_EVALUATION_MISMATCH")
+            return {"object": duplicate.name, "group": None, "modifier": None, "counts": counts}
         return {"object": duplicate.name, "group": group.name, "modifier": modifier_name,
                 "counts": counts}
     except Exception:

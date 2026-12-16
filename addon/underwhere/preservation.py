@@ -38,6 +38,10 @@ def _buffer(items, field, code, size):
 
 def _delete(mesh, removed, by_face):
     # Let Blender choose a collision-free name. Never attach IDs to the source.
+    # BMesh treats differences between the mesh positions and Basis as
+    # edits, propagating them to relative keys on export. Cut in Basis space,
+    # then restore the copy's distinct positions before verifying every layer.
+    positions = _buffer(mesh.vertices, 'co', 'f', 3) if mesh.shape_keys else None
     names = {}
     bm = bmesh.new()
     try:
@@ -45,15 +49,22 @@ def _delete(mesh, removed, by_face):
             layer = mesh.attributes.new("uw_source_" + domain, 'INT', domain)
             names[domain] = layer.name
             layer.data.foreach_set("value", array('i', range(len(layer.data))))
-        bm.from_mesh(mesh)
+        bm.from_mesh(mesh, use_shape_key=positions is not None, shape_key_index=1)
         domain = bm.faces if by_face else bm.verts
         domain.ensure_lookup_table()
         bmesh.ops.delete(bm, geom=[domain[i] for i in removed], context='FACES' if by_face else 'VERTS')
         bm.to_mesh(mesh)
         mesh.update()
         _require(all(name in mesh.attributes for name in names.values()), "element IDs")
-        return {domain: _buffer(mesh.attributes[name].data, 'value', 'i', 1)
-                for domain, name in names.items()}
+        ids = {domain: _buffer(mesh.attributes[name].data, 'value', 'i', 1)
+               for domain, name in names.items()}
+        if positions is not None and ids['POINT']:
+            restored = array('f')
+            for _, src, count in _runs(ids['POINT']):
+                restored.extend(positions[src * 3:(src + count) * 3])
+            mesh.vertices.foreach_set('co', restored)
+            mesh.update()
+        return ids
     finally:
         bm.free()
         for name in names.values():

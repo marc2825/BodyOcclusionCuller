@@ -77,6 +77,21 @@ def opening_targets(objects, limit=64):
     return targets, issues
 
 
+def _passes(polygons, by_face, faces, refine):
+    for i, triangles in enumerate(by_face):
+        yield i, triangles, False, i / len(by_face) * (.9 if refine else 1)
+    if not refine:
+        return
+    # A candidate sharing every vertex with unconfirmed faces can be cut
+    # directly even though no vertex can be removed. Revisit this thin fringe
+    # with smaller spatial cells and a finer angular grid before either plan.
+    protected = {v for i, poly in enumerate(polygons) if faces[i]["verdict"] != CANDIDATE for v in poly}
+    boundary = [i for i, poly in enumerate(polygons)
+                if faces[i]["verdict"] == CANDIDATE and protected.issuperset(poly)]
+    for j, i in enumerate(boundary):
+        yield i, by_face[i], True, .9 + .1 * j / len(boundary)
+
+
 def analyze_steps(state, fingerprint):
     started = time.perf_counter()
     body = state["body"]
@@ -108,6 +123,14 @@ def analyze_steps(state, fingerprint):
     cover = hemisphere_cover(math.radians(settings["epsilon_degrees"]), max_level=4)
     if cover.realized_max_edge > math.radians(settings["epsilon_degrees"]) + 1e-12:
         raise ValueError("ANGULAR_COVER_INCOMPLETE")
+    # A surface-aligned grid can repeatedly miss an oblique opening. Also
+    # test a fixed world-space grid on otherwise eligible open-surface probes.
+    # These rays only veto candidates. Outside-in rechecks retain their own
+    # cameras, sample locations, directions and first-hit comparison.
+    extra = []
+    if openings:
+        upper = hemisphere_cover(math.radians(45), max_level=4).directions
+        extra = list(upper) + [(-x, -y, -z) for x, y, z in upper if z > 0]
     by_face = [[] for _ in body["polygons"]]
     for face, tri in body["triangles"]:
         by_face[face].append(tri)
@@ -116,11 +139,13 @@ def analyze_steps(state, fingerprint):
     maximum_radius = 0.0
     maximum_edge = 0.0
     existing = set(state["existing_mask"]["hidden_faces"])
-    for face_index, face_triangles in enumerate(by_face):
+    fine = hemisphere_cover(math.radians(15), max_level=4) if openings else None
+    refined = 0
+    for face_index, face_triangles, fringe, progress in _passes(body["polygons"], by_face, faces, bool(openings)):
         labels, reasons = [], set()
         sources = set()
         witness = None
-        face_rays = 0
+        face_rays = faces[face_index]["rays"] if fringe else 0
         assumed_materials = set()
         face_radius, face_edge = 0.0, 0.0
         area = sum(triangle_area(*(body["vertices"][i] for i in tri)) for tri in face_triangles)
@@ -131,7 +156,10 @@ def analyze_steps(state, fingerprint):
         else:
             for tri in face_triangles:
                 points = [body["vertices"][i] for i in tri]
-                spatial = cover_triangle(*points, settings["r"], max_depth=4)
+                step = settings["r"]
+                if fringe:
+                    step = min(step, .55 * max(math.dist(p, q) for p, q in zip(points, points[1:] + points[:1])))
+                spatial = cover_triangle(*points, step, max_depth=4)
                 face_radius = max(face_radius, spatial.realized_max_probe_radius)
                 face_edge = max(face_edge, spatial.realized_max_leaf_edge)
                 normal = geometric_normal(*points)
@@ -139,7 +167,7 @@ def analyze_steps(state, fingerprint):
                     labels.append(REVIEW)
                     reasons.add("SPATIAL_COVER_INCOMPLETE_OR_DEGENERATE")
                     continue
-                directions = oriented_directions(cover, normal)
+                directions = oriented_directions(fine if fringe else cover, normal)
                 # Both hemispheres also inspect thin/open or reversed body surfaces.
                 directions += [tuple(-x for x in d) for d in directions if sum(
                     a * b for a, b in zip(d, normal)) > 1e-10]
@@ -155,7 +183,10 @@ def analyze_steps(state, fingerprint):
                     probe_labels = []
                     opening_directions = [(p - origin).normalized() for p in openings
                                           if (p - origin).length > tolerance]
-                    for direction in opening_directions + directions:
+                    primary = opening_directions + directions
+                    for n, direction in enumerate(primary + extra):
+                        if n == len(primary) and REVIEW in probe_labels:
+                            break
                         hit, _, index, distance = blocker.ray_cast(origin, Vector(direction))
                         rays += 1
                         face_rays += 1
@@ -190,7 +221,7 @@ def analyze_steps(state, fingerprint):
                                 assumed_materials.add(meta["material"])
                         if rays % 256 == 0:
                             yield {"stage": f"Sample face {face_index + 1}/{len(by_face)}",
-                                   "progress": face_index / len(by_face)}
+                                   "progress": progress}
                     triangle_labels.append(aggregate(probe_labels))
                     if KEEP in triangle_labels:
                         break
@@ -204,7 +235,7 @@ def analyze_steps(state, fingerprint):
             reasons.add("NO_COMPLETE_EVIDENCE")
         maximum_radius = max(maximum_radius, face_radius)
         maximum_edge = max(maximum_edge, face_edge)
-        faces.append({
+        row = {
             "face": face_index, "verdict": label,
             "finding": finding(label, face_index in existing),
             "reason_codes": sorted(reasons), "evidence_type": "FINITE_SAMPLED",
@@ -213,9 +244,16 @@ def analyze_steps(state, fingerprint):
             "rays": face_rays, "realized_probe_radius": face_radius,
             "realized_max_leaf_edge": face_edge,
             "user_assumed_materials": sorted(assumed_materials),
-        })
-        yield {"stage": f"Face {face_index + 1}/{len(by_face)}",
-               "progress": (face_index + 1) / len(by_face)}
+        }
+        if fringe:
+            refined += 1
+            row["user_assumed_materials"] = sorted(
+                assumed_materials | set(faces[face_index]["user_assumed_materials"]))
+            faces[face_index] = row
+        else:
+            faces.append(row)
+        yield {"stage": f"Face {face_index + 1}/{len(by_face)}", "progress": progress}
+    yield {"stage": "Sample complete", "progress": 1.0}
     finished = time.perf_counter()
     report = {
         "schema_version": "1.2.0", "extension_version": VERSION, "core_version": "3",
@@ -251,6 +289,8 @@ def analyze_steps(state, fingerprint):
                             "sampling": finished - built, "analysis": finished - started},
     }
     report["resolution"]["opening_component_probes"] = len(openings)
+    report["resolution"]["additional_world_directions"] = len(extra)
+    report["resolution"]["boundary_faces_resampled"] = refined
     report["resolution"]["opening_geometry"] = [
         {"object": obj["name"], "policy": obj.get("opening_geometry_policy", "EVALUATED")}
         for obj in state["occluders"]]

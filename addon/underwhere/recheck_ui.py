@@ -72,9 +72,7 @@ class UNDERWHERE_OT_change(ui.SafeOperator, Operator):
                 if context.mode != 'OBJECT':
                     raise adapter.InputError("OBJECT_MODE_REQUIRED")
                 if self.action == 'BACK':
-                    start = r["input"]
-                    context.scene.frame_set(start["frame"], subframe=start["subframe"])
-                    workflow.fresh_report(context, s)
+                    regions_ui._back(context, s, r)
                 else:
                     workflow.fresh_report(context, s)
                     event = _event(s, check)

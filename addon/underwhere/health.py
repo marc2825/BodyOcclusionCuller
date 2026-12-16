@@ -138,7 +138,11 @@ def _contacts(state, max_pairs):
         return hits, True
     tree = BVHTree.FromPolygons(vertices, [t[3] for t in triangles], all_triangles=True)
     step = max(1, min(2048, 1_000_000 // len(triangles)))
-    for start in range(0, len(triangles), step):
+    # Yield between BVH queries without exposing the temporary trees to RNA.
+    interval = max(1, 512 // step)
+    for batch, start in enumerate(range(0, len(triangles), step)):
+        if batch % interval == 0:
+            yield .1 + .6 * start / len(triangles)
         chunk = triangles[start:start+step]
         # Local point numbering avoids copying the entire mesh for every batch.
         points = [vertices[v] for *_, tri in chunk for v in tri]
@@ -166,10 +170,23 @@ def _contacts(state, max_pairs):
     return hits, True
 
 
-def inspect(state, *, max_pairs=2_000_000):
+def inspect(state, *, max_pairs=2_000_000, incremental=False):
+    steps = _inspect_steps(state, max_pairs)
+    if incremental:
+        return steps
+    while True:
+        try:
+            next(steps)
+        except StopIteration as done:
+            return done.value
+
+
+def _inspect_steps(state, max_pairs):
     """Report issues per part, in each object's local polygon numbering."""
     body = state["body"]
-    contacts, complete = _contacts(state, max_pairs)
+    yield 0.0
+    contacts, complete = yield from _contacts(state, max_pairs)
+    yield .7
     items = []
 
     def inspect_part(name, role, vertices, polygons, start=0, evaluated=None):
@@ -188,12 +205,15 @@ def inspect(state, *, max_pairs=2_000_000):
                 entry["span"] = max(max(axis)-min(axis) for axis in zip(*points))
             items.append(entry)
 
-    for p in body["parts"]:
+    count = len(body["parts"]) + len(state["occluders"])
+    for n, p in enumerate(body["parts"]):
+        yield .7 + .3 * n / count
         v, f = p["vertex_offset"], p["face_offset"]
         polygons = body["polygons"][f:f+p["face_count"]]
         inspect_part(p["name"], 'BODY', body["vertices"][v:v+p["vertex_count"]],
                      [[i-v for i in poly] for poly in polygons], f)
-    for cloth in state["occluders"]:
+    for n, cloth in enumerate(state["occluders"], len(body["parts"])):
+        yield .7 + .3 * n / count
         source = cloth.get("opening_geometry", cloth)
         inspect_part(cloth["name"], 'CLOTHING', source["vertices"], source["polygons"],
                      evaluated=cloth if source is not cloth else None)

@@ -415,6 +415,8 @@ JA = {
     "No unsure faces in the selection. Turn off Only change unsure faces to change others.":
         "選んだ範囲に要確認の面がありません。ほかの面を変えるには「要確認の面だけ変える」をオフにします。",
     "No matching faces": "当てはまる面がありません",
+    "Body parts share a mesh. Make each mesh single-user before analysis.": "素体の各パーツが同じメッシュを共有しています。解析前にメッシュをシングルユーザー化してください。",
+    "Choose either a review summary or full diagnostics.": "確認件数付きの集計か詳細診断のいずれかを選んでください。",
     "Face index out of range": "面の番号が範囲外です",
     "No ray was recorded for this face.": "この面には光線の記録がありません。",
     "Use View ray from a 3D View.": "「光線から見る」は 3D ビューから使ってください。",

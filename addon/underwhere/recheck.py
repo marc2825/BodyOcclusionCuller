@@ -9,6 +9,9 @@ def _retained(context, state, hidden, objects):
     retained = []
     graph = context.evaluated_depsgraph_get()
     for part, obj in zip(body["parts"], objects, strict=True):
+        adapter.check_visibility(context, obj)
+        if any(m.show_render != m.show_viewport for m in obj.modifiers):
+            raise adapter.InputError(CHANGED)
         start = part["face_offset"]
         ids = [i for i in range(start, start+part["face_count"]) if i not in hidden]
         evaluated = obj.evaluated_get(graph)
@@ -38,7 +41,7 @@ def _geometry(context, settings, sampled, hidden, objects):
     scene = context.scene
     current = scene.frame_current, scene.frame_subframe
     point = sampled["frame"], sampled["subframe"]
-    try:
+    with workflow.temporary_frames(context, enabled=point != current):
         if point != current:
             scene.frame_set(point[0], subframe=point[1])
         state, fingerprint = adapter.snapshot(context, settings)
@@ -46,9 +49,6 @@ def _geometry(context, settings, sampled, hidden, objects):
             raise adapter.InputError("STALE: sampled frame changed; Analyze again")
         retained = _retained(context, state, hidden, objects) if objects else None
         return state, retained
-    finally:
-        if current != point:
-            scene.frame_set(current[0], subframe=current[1])
 
 
 def prepare(context, settings, actual, extended, *, interactive):
