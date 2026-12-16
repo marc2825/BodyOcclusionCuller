@@ -8,7 +8,7 @@
 ![UnderWhere のロゴと画面。左が衣装を着たアバター、右が判定結果を色分けした比較メッシュ（緑：隠す候補、青：残す面、黄：判断できなかった面）](docs/images/teaser.png)
 
 
-> このブランチは 1.8.0 の開発版です。Blender 5.2.3 LTS（Linux / WSL）で自動試験を実施しました。Windows での開発版の確認はこれからです。
+> 1.8.0 はプレリリースです。Blender 5.2.3 LTS（Linux / WSL）で自動試験を実施しました。Windows での 1.8.0 の動作は未確認です。
 
 指定したポーズで衣装に遮られる素体の面を調べ、隠す候補と実際に隠れる面を示す Blender Extension です。元の素体を保ったまま、マスク付きのコピーや面を削除して軽くしたコピーを作れます。
 
@@ -16,7 +16,7 @@
 
 ## インストール
 
-[GitHub Releases](https://github.com/marc2825/BodyOcclusionCuller/releases) から Extension の ZIP を入手し、Blender の **Preferences → Get Extensions → Install from Disk** で読み込みます。開発版の ZIP は下記のビルド手順で作成できます。ZIP は展開しないでください。3D View で N キーを押し、UnderWhere タブを開きます。
+[GitHub Releases](https://github.com/marc2825/BodyOcclusionCuller/releases) から Extension の ZIP を入手し、Blender の **Preferences → Get Extensions → Install from Disk** で読み込みます。ZIP は展開しないでください。3D View で N キーを押し、UnderWhere タブを開きます。
 
 ## 使い方（概要）
 

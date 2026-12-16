@@ -13,11 +13,11 @@ UnderWhere samples the inspected poses and shows which Body faces are candidates
 
 Pink means **Marked to hide**. Shared vertices can keep those faces in the output. Select them in **Review**, and check the latest copy before export. Clothing fit and weights stay unchanged.
 
-> This branch contains the 1.8.0 development build. Automated tests ran on Blender 5.2.3 LTS under Linux / WSL. Windows checks for this build are pending.
+> Version 1.8.0 is a prerelease. Automated tests ran on Blender 5.2.3 LTS under Linux / WSL. Windows checks for this build are pending.
 
 ## Installation
 
-Download the Extension ZIP from [GitHub Releases](https://github.com/marc2825/BodyOcclusionCuller/releases), then install it in Blender via **Preferences → Get Extensions → Install from Disk**. For this development version, build the ZIP using the commands below. Leave it zipped.
+Download the Extension ZIP from [GitHub Releases](https://github.com/marc2825/BodyOcclusionCuller/releases), then install it in Blender via **Preferences → Get Extensions → Install from Disk**. Leave it zipped.
 
 In the 3D Viewport, press **N** to open the sidebar and select the UnderWhere tab.
 

@@ -4,7 +4,7 @@ UnderWhere is the Blender extension; BodyOcclusionCuller is its source repositor
 
 A Blender Extension that finds body faces hidden under clothing and produces a mask, or a copy with those faces removed. The original Body is never modified. Results are finite-sample candidates for the poses you inspect, not a guarantee for every pose or view.
 
-The 1.8.0 development build was tested on Blender 5.2.3 LTS (Linux / WSL). The interface follows Blender's language setting (English or Japanese).
+The 1.8.0 prerelease was tested on Blender 5.2.3 LTS (Linux / WSL). The interface follows Blender's language setting (English or Japanese).
 
 ## Install
 
