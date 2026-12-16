@@ -487,6 +487,9 @@ def apply_duplicate(context, settings, report, *, deleted=False):
     """Transactional copies, one per Body object. Sources, groups and masks stay intact."""
     bodies, _, target = inputs(context, settings)
     plan = output_plan(report)
+    direct = plan.get("output_mode") == "FACE"
+    if direct and not deleted:
+        raise InputError("Direct removal requires a copy with faces removed.")
     parts = body_parts(report)
     if len(parts) != len(bodies) or any(
             part["face_count"] != len(obj.data.polygons) for part, obj in zip(parts, bodies)):
@@ -503,7 +506,7 @@ def apply_duplicate(context, settings, report, *, deleted=False):
     return {"object": created[0]["object"], "objects": [item["object"] for item in created],
             "group": created[0]["group"],
             "modifier": None if deleted else created[0]["modifier"],
-            "kind": "DELETED_COPY" if deleted else "MASK_COPY",
+            "kind": "FACE_COPY" if direct else "DELETED_COPY" if deleted else "MASK_COPY",
             "evaluated_remaining_polygons": sum(item["counts"][0] for item in created),
             "evaluated_remaining_triangles": sum(item["counts"][1] for item in created),
             "plan": plan}
@@ -526,6 +529,17 @@ def duplicate_part(context, body, target, report, plan, part, deleted):
         link_to_source(duplicate, body)
         if target:
             duplicate.modifiers.remove(duplicate.modifiers[target.name])
+        if plan.get("output_mode") == "FACE":
+            local = {i - face_offset for i in hidden}
+            ids = preservation.delete_geometry(duplicate.data, faces=local, source=body.data)
+            if set(range(vertex_count)).difference(ids["POINT"]) != set(removed):
+                raise InputError("OUTPUT_EVALUATION_MISMATCH")
+            preservation.verify_bindings(body, duplicate)
+            context.view_layer.update()
+            counts = evaluated_counts(context, duplicate)
+            if counts != expected:
+                raise InputError("OUTPUT_EVALUATION_MISMATCH")
+            return {"object": duplicate.name, "group": None, "modifier": None, "counts": counts}
         group = duplicate.vertex_groups.new(name="UnderWhere_Hide")
         if removed:
             group.add(removed, 1.0, 'REPLACE')
@@ -555,8 +569,8 @@ def duplicate_part(context, body, target, report, plan, part, deleted):
 
 
 def measure_plan(context, settings, report):
-    """Evaluate the actual proposed Modifier on a disposable copy before Apply."""
-    output = apply_duplicate(context, settings, report)
+    """Evaluate the proposed Mask or direct face cut on a disposable copy."""
+    output = apply_duplicate(context, settings, report, deleted=report.get('output_mode') == 'FACE')
     try:
         return {
             "verified_with_blender": True,

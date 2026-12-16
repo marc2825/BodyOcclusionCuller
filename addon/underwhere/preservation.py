@@ -36,7 +36,7 @@ def _buffer(items, field, code, size):
     return values
 
 
-def _delete(mesh, removed):
+def _delete(mesh, removed, by_face):
     # Let Blender choose a collision-free name. Never attach IDs to the source.
     names = {}
     bm = bmesh.new()
@@ -46,8 +46,9 @@ def _delete(mesh, removed):
             names[domain] = layer.name
             layer.data.foreach_set("value", array('i', range(len(layer.data))))
         bm.from_mesh(mesh)
-        bm.verts.ensure_lookup_table()
-        bmesh.ops.delete(bm, geom=[bm.verts[i] for i in removed], context='VERTS')
+        domain = bm.faces if by_face else bm.verts
+        domain.ensure_lookup_table()
+        bmesh.ops.delete(bm, geom=[domain[i] for i in removed], context='FACES' if by_face else 'VERTS')
         bm.to_mesh(mesh)
         mesh.update()
         _require(all(name in mesh.attributes for name in names.values()), "element IDs")
@@ -60,14 +61,35 @@ def _delete(mesh, removed):
                 mesh.attributes.remove(mesh.attributes[name])
 
 
-def _check_topology(source, mesh, ids, removed):
+def _expected_removals(source, removed, by_face):
+    if not by_face:
+        return (removed, {e.index for e in source.edges if not removed.isdisjoint(e.vertices)},
+                {f.index for f in source.polygons if not removed.isdisjoint(f.vertices)})
+
+    # Remove only edges that lose their last incident face, then only
+    # points that lose their last incident edge. Keep wires and isolated
+    # vertices, including endpoints of wires attached to a deleted patch.
+    cut_edges, other_edges = set(), set()
+    for face in source.polygons:
+        target = cut_edges if face.index in removed else other_edges
+        target.update(source.loops[i].edge_index for i in face.loop_indices)
+    cut_edges.difference_update(other_edges)
+    cut_vertices, other_vertices = set(), set()
+    for edge in source.edges:
+        target = cut_vertices if edge.index in cut_edges else other_vertices
+        target.update(edge.vertices)
+    cut_vertices.difference_update(other_vertices)
+    return cut_vertices, cut_edges, removed
+
+
+def _check_topology(source, mesh, ids, removed, by_face):
+    cuts = _expected_removals(source, removed, by_face)
+    domains = (('POINT', source.vertices), ('EDGE', source.edges), ('FACE', source.polygons))
+    for (domain, data), cut in zip(domains, cuts):
+        expected = array('i', (i for i in range(len(data)) if i not in cut))
+        _require(ids[domain] == expected, f"{domain} sequence")
+
     points, edges = ids['POINT'], ids['EDGE']
-    _require(points == array('i', (v for v in range(len(source.vertices)) if v not in removed)),
-             "vertex sequence")
-    _require(edges == array('i', (e.index for e in source.edges if removed.isdisjoint(e.vertices))),
-             "edge sequence")
-    _require(ids['FACE'] == array('i', (f.index for f in source.polygons
-                                        if removed.isdisjoint(f.vertices))), "face sequence")
     for i, original in enumerate(edges):
         _require({points[v] for v in mesh.edges[i].vertices} == set(source.edges[original].vertices),
                  "edge endpoints")
@@ -188,15 +210,18 @@ def _verify_attributes(source, mesh, ids):
         mesh.attributes.active = mesh.attributes[active.name]
 
 
-def delete_geometry(mesh, *, vertices, source=None):
+def delete_geometry(mesh, *, vertices=None, faces=None, source=None):
     """Edit a dedicated output Mesh in place. Caller discards the entire copy on failure.
 
     Optional read-only source avoids an additional mesh copy. Returned domain
     maps give each output element's original local ID, without persistent layers.
     """
     _require(mesh != source and mesh.users <= 1 and not mesh.is_editmode, "mesh must be a copy")
-    removed = set(vertices)
-    _require(all(type(i) is int and 0 <= i < len(mesh.vertices) for i in removed), "vertex ID")
+    _require((faces is None) != (vertices is None), "choose either vertex IDs or face IDs")
+    by_face = faces is not None
+    removed = set(faces if by_face else vertices)
+    count = len(mesh.polygons if by_face else mesh.vertices)
+    _require(all(type(i) is int and 0 <= i < count for i in removed), "element ID")
     if not removed:
         return {domain: range(len(data)) for domain, data in (
             ('POINT', mesh.vertices), ('EDGE', mesh.edges), ('FACE', mesh.polygons),
@@ -208,8 +233,8 @@ def delete_geometry(mesh, *, vertices, source=None):
                  "wire edge attached to a removed vertex")
     original = mesh.copy() if source is None else source
     try:
-        ids = _delete(mesh, removed)
-        _check_topology(original, mesh, ids, removed)
+        ids = _delete(mesh, removed, by_face)
+        _check_topology(original, mesh, ids, removed, by_face)
         _restore_normals(original, mesh, ids['CORNER'])
         _verify_attributes(original, mesh, ids)
         return ids

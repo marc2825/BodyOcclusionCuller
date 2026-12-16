@@ -1,5 +1,7 @@
 """Mesh data checks for generated export copies, using only synthetic geometry."""
 from math import degrees, sqrt
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
@@ -9,6 +11,7 @@ import bpy
 import fixtures as fx
 import underwhere
 from underwhere import blender_adapter as adapter, preservation, workflow
+from underwhere.core.contracts import output_plan
 
 
 def _surface(name):
@@ -255,3 +258,102 @@ class PreservationTests(unittest.TestCase):
             self.assertEqual(len(out.edges), 1)
         finally:
             bpy.data.meshes.remove(out)
+
+    def test_face_cut_keeps_wire_endpoints(self):
+        mesh = bpy.data.meshes.new("Pinned")
+        mesh.from_pydata([(0, 0, 0), (1, 0, 0), (1, 1, 0), (-1, 0, 0), (0, 2, 0)],
+                         [(0, 3)], [(0, 1, 2)])
+        mesh.update()
+        try:
+            for args in ({}, {'vertices': [], 'faces': []}, {'faces': [-1]}, {'faces': [1]}):
+                with self.assertRaisesRegex(ValueError, 'OUTPUT_PRESERVATION_FAILED'):
+                    preservation.delete_geometry(mesh, **args)
+            ids = preservation.delete_geometry(mesh, faces=[0])
+            self.assertEqual(list(ids['POINT']), [0, 3, 4])
+            self.assertEqual(tuple(mesh.edges[0].vertices), (0, 1))
+            self.assertFalse(mesh.polygons)
+        finally:
+            bpy.data.meshes.remove(mesh)
+
+    def test_exact_face_copy_removes_only_requested_polygons(self):
+        s = _scene()
+        _decorate(s.body)
+        bpy.context.view_layer.update()
+        before = adapter.snapshot(bpy.context, s)[1]
+        report = workflow.run_sync(bpy.context, s)
+        for removed in ({5}, {0, 1, 4, 5}, {0, 1, 4}):
+            with self.subTest(removed=removed):
+                choices = {str(i): 'HIDE' for i in removed}
+                choices['6'] = 'KEEP'
+                trial = dict(report, overrides=choices, output_mode='FACE')
+                trial['output_plan'] = output_plan(trial)
+                result = adapter.apply_duplicate(bpy.context, s, trial, deleted=True)
+                self.assertEqual(result['plan']['hidden_faces'], sorted(removed))
+                copy = bpy.data.objects[result['object']]
+                self._check_data(s.body, copy, removed)
+                self.assertEqual(adapter.snapshot(bpy.context, s)[1], before)
+
+    def _reimport(self, obj, rig):
+        bpy.ops.object.select_all(action='DESELECT')
+        rig.select_set(True)
+        obj.select_set(True)
+        bpy.context.view_layer.objects.active = obj
+        with TemporaryDirectory() as directory:
+            path = str(Path(directory) / "sample.fbx")
+            self.assertEqual(bpy.ops.export_scene.fbx(
+                filepath=path, use_selection=True, use_mesh_modifiers=False, bake_anim=False,
+                add_leaf_bones=False), {'FINISHED'})
+            before = set(bpy.data.objects)
+            self.assertEqual(bpy.ops.import_scene.fbx(filepath=path), {'FINISHED'})
+        loaded = set(bpy.data.objects) - before
+        target = next(item for item in loaded if item.type == 'MESH')
+        skeleton = next(item for item in loaded if item.type == 'ARMATURE')
+        self.assertIn('Bone', skeleton.data.bones)
+        self.assertTrue(any(mod.type == 'ARMATURE' and mod.object == skeleton for mod in target.modifiers))
+        return target
+
+    def test_face_copy_fbx_against_unedited_control(self):
+        s = _scene()
+        body = s.body
+        _decorate(body)
+        rig = body.modifiers['Rig'].object
+        rig.select_set(True)
+        bpy.context.view_layer.objects.active = rig
+        bpy.ops.object.mode_set(mode='EDIT')
+        try:
+            bone = rig.data.edit_bones.new('Bone')
+            bone.head, bone.tail = (0, 0, 0), (0, 0, 1)
+        finally:
+            bpy.ops.object.mode_set(mode='OBJECT')
+        bpy.context.view_layer.update()
+        trial = dict(workflow.run_sync(bpy.context, s), overrides={'5': 'HIDE'}, output_mode='FACE')
+        trial['output_plan'] = output_plan(trial)
+        result = adapter.apply_duplicate(bpy.context, s, trial, deleted=True)
+        copy = bpy.data.objects[result['object']]
+
+        # This interior cut keeps all vertices. Compare the same surviving
+        # vertex cycles in both round trips. FBX may omit custom ID layers.
+        full, cut = self._reimport(body, rig), self._reimport(copy, rig)
+        self.assertEqual(len(full.data.polygons), 16)
+        self.assertEqual(len(cut.data.polygons), 15)
+        self.assertEqual(len(cut.data.vertices), len(full.data.vertices))
+        self.assertEqual(len(cut.data.uv_layers), 2)
+        self.assertEqual(len(cut.data.materials), 2)
+        self.assertTrue(full.data.has_custom_normals and cut.data.has_custom_normals)
+        for i in range(len(cut.data.vertices)):
+            self.assertAlmostEqual(full.vertex_groups['Bone'].weight(i), cut.vertex_groups['Bone'].weight(i))
+            for name in ('Basis', 'Lift', 'Reach'):
+                a, b = (o.data.shape_keys.key_blocks[name] for o in (full, cut))
+                self.assertAlmostEqual(a.value, b.value)
+                self.assertLess((a.data[i].co - b.data[i].co).length, 1e-6)
+        control = {tuple(f.vertices): f for f in full.data.polygons}
+        control.pop(tuple(body.data.polygons[5].vertices))
+        self.assertEqual(set(control), {tuple(f.vertices) for f in cut.data.polygons})
+        for face in cut.data.polygons:
+            reference = control[tuple(face.vertices)]
+            self.assertEqual(face.material_index, reference.material_index)
+            for i, j in zip(face.loop_indices, reference.loop_indices):
+                angle = cut.data.corner_normals[i].vector.angle(full.data.corner_normals[j].vector)
+                self.assertLess(degrees(angle), 0.1)
+                for layer in full.data.uv_layers:
+                    self.assertLess((layer.data[j].uv - cut.data.uv_layers[layer.name].data[i].uv).length, 1e-6)

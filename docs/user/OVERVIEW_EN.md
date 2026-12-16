@@ -48,6 +48,8 @@ Open **Problem regions** to inspect existing mask issues, review faces, intersec
 
 In **Review → Independent recheck**, check the plan or the latest copy against the whole unmasked Body. Inspect lost faces, manual hides and newly revealed faces, then follow an example ray. Per frame the check uses at most 32,768 outside-in rays and up to 32 rim targets. Geometry is two-sided and unverified clothing materials are ignored. False alarms and missed openings are possible even with no reported change. Repeat after editing the copy.
 
+When creating a new plan, compare **By vertex** (default) and **By face** under **Removal by method**. By face cuts every requested face on a copy, including those sharing vertices. Inspect **After output** and recheck for holes. Masked copies and existing mask repairs use the vertex method. Analyze resets the method.
+
 ## Export
 
 Old copies do not update. If the output changes, create a new copy. Check shading and custom normals along the boundary.

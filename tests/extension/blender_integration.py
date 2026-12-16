@@ -1666,6 +1666,8 @@ if __name__ == "__main__":
     suite.addTests(unittest.defaultTestLoader.loadTestsFromModule(region_cases))
     import recheck_cases
     suite.addTests(unittest.defaultTestLoader.loadTestsFromModule(recheck_cases))
+    import method_cases
+    suite.addTests(unittest.defaultTestLoader.loadTestsFromModule(method_cases))
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     (OUT / "integration_summary.json").write_text(json.dumps({
         "blender": bpy.app.version_string, "tests": result.testsRun,

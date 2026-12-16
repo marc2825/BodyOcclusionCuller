@@ -43,6 +43,8 @@ def benchmark():
     bpy.ops.underwhere.apply(deleted=True)
     copy = measure("Recheck copy", lambda: recheck.check(ctx, s, actual=True))
     assert check["frames"] == copy["frames"]
+    measure("Evaluate face removal", lambda: bpy.ops.underwhere.output_method(method='FACE'))
+    assert workflow.read_report(s)["output_plan"]["hidden_polygon_count"] == n*n
     assert adapter.snapshot(ctx, s)[1] == r["fingerprint"]
 
 

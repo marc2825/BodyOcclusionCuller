@@ -10,7 +10,7 @@ import bpy
 
 from . import blender_adapter as adapter, regions
 from .analysis import analyze_steps
-from .core.contracts import output_plan
+from .core.contracts import output_plan, removal_counts
 from .core.contracts import aggregate, finding, CANDIDATE, KEEP, REVIEW
 from .core.reports import shared_report
 
@@ -101,6 +101,8 @@ def save_report(settings, report):
     stored["outputs"] = list(report.get("outputs", []))
     stored["output_plan"] = output_plan(stored)
     stored["regions"] = regions.build(stored)
+    if stored["input"]["mode"] == "GENERATE":
+        stored["removal_counts"] = removal_counts(stored)
     if "recheck" in stored and stored["recheck"]["key"] != inspection_key(stored):
         del stored["recheck"]
     token = uuid.uuid4().hex
@@ -331,6 +333,11 @@ def finish(context, settings, report, snapshot_seconds):
     validate_states(context, settings, report)
     report["timings_seconds"]["snapshot"] = snapshot_seconds
     report["environment"]["platform"] = __import__("platform").platform()
+    report["wire_vertices"] = sorted({
+        part["vertex_offset"] + v
+        for part, obj in zip(adapter.body_parts(report), adapter.body_objects(settings))
+        for edge in obj.data.edges if edge.is_loose for v in edge.vertices
+    })
     report["topology_digest"] = topology_digest(report)
     report["carried_choices"] = restore_choices(settings, report)
     report["output_plan"] = output_plan(report)

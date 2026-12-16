@@ -1104,7 +1104,10 @@ class UNDERWHERE_OT_apply(SafeOperator, Operator):
                      translate=False)
         layout.label(text=t("Inspected frames: {frames}", frames=workflow.state_caption(report)[:60]),
                      translate=False)
-        layout.prop(self, 'deleted')
+        if output_ui.direct(report):
+            draw_warning(layout, t(output_ui.DIRECT))
+        else:
+            layout.prop(self, 'deleted')
         for item in output_warnings(report, output_feedback(report)):
             draw_warning(layout, item["text"])
 
@@ -1743,6 +1746,7 @@ class UNDERWHERE_PT_results(ResultPanel, Panel):
             box.label(text=t("Shown again: {restored}. Newly hidden: {added}.",
                              restored=len(plan['restored_existing_faces']), added=len(plan['newly_hidden_faces'])),
                       translate=False)
+        output_ui.draw(layout, context, report)
         layout.label(text=t("Next steps"), translate=False)
         for item in next_steps(report):
             draw_next_step(layout, item)
@@ -1925,11 +1929,14 @@ class UNDERWHERE_PT_output(SubPanel, Panel):
                 draw_warning(box.column(align=True), item["text"])
             draw_warning(box.column(align=True), t("Some points still need attention. See Review."))
             box.operator("underwhere.go_step", text=t("Go to Review"), icon='BACK', translate=False).step = 'REVIEW'
+        output_ui.draw(layout, context, report)
         for caption, icon, deleted, explanation in [
                 ("Create masked copy", 'MOD_MASK', False,
                  "Hides the faces with a Mask modifier. Easy to undo."),
                 ("Create copy with faces removed", 'MESH_DATA', True,
                  "Deletes the faces but keeps shape keys, UVs and weights. Use this for FBX (VRChat).")]:
+            if not deleted and output_ui.direct(report):
+                continue
             box = layout.box()
             row = box.row()
             row.scale_y = 1.3
@@ -1952,7 +1959,7 @@ class UNDERWHERE_PT_output(SubPanel, Panel):
                 column = box.column(align=True)
                 if context.mode == 'OBJECT':
                     box.operator("underwhere.recheck", text=t("Recheck latest copy"), translate=False).actual = True
-                if outputs[-1]["kind"] == "DELETED_COPY":
+                if outputs[-1]["kind"] in {"DELETED_COPY", "FACE_COPY"}:
                     advice = t("For FBX, select the copy and its Armature, then export with Selected Objects "
                                "on and Apply Modifiers off.")
                 else:
@@ -2166,9 +2173,9 @@ class UNDERWHERE_PT_recheck(ResultPanel, Panel):
 
 
 # Optional tools reuse the editor's selection and error handling.
-from . import health_ui, recheck_ui, regions_ui
+from . import health_ui, output_ui, recheck_ui, regions_ui
 
-FEATURES = (health_ui, recheck_ui, regions_ui)
+FEATURES = (health_ui, output_ui, recheck_ui, regions_ui)
 CLASSES = (
     *(cls for module in FEATURES for cls in module.CLASSES),
 

@@ -33,6 +33,8 @@ In **Review**, use **Mesh health** to inspect geometry and **Problem regions** t
 
 After export preparation, use **Recheck latest copy** and inspect changes under **Review → Independent recheck**.
 
+**By face** removes requested faces even at shared vertices. **By vertex** remains the default.
+
 For more details, see the [User Guide](docs/user/OVERVIEW_EN.md). Japanese: [操作ガイド](docs/user/QUICKSTART_JA.md).
 
 ## Limitations

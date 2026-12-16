@@ -14,7 +14,7 @@
 ## 検討中
 
 - 身体と衣装が同じメッシュに入ったモデルへの対応（部位の指定が必要）
-- 面単位の出力による、頂点の共有で残る面の削減
+- 選択式の面単位削除について他の書き出し環境での検証
 - アルファクリップ（切り抜き）素材の判定
 - GPU による高速なプレビュー（判定の根拠には使いません）
 - 衣装を突き抜ける身体の修正。身体の形を変える操作なので、非表示の判定とは別の機能として扱います。
@@ -52,7 +52,7 @@ These are future plans, not promises about timing or content. They will change w
 ### Under consideration
 
 - Support for models whose body and clothing are in the same mesh (the parts would need to be specified)
-- Per-face output, to reduce the faces that remain because they share vertices
+- Validate optional face removal in more export pipelines
 - Judging alpha-clip (cutout) materials
 - A fast GPU preview (never used as evidence for verdicts)
 - Fixing a body that pokes through clothing. This changes the shape of the body, so it will be a separate feature from the hiding verdicts.

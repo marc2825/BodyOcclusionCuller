@@ -88,10 +88,18 @@ def output_plan(report):
             candidates.discard(int(index))
     polygons = report["source_polygons"]
     vertices = conservative_vertices(polygons, candidates)
-    hidden = hidden_faces(polygons, vertices)
+    direct = report.get("output_mode") == "FACE"
+    if direct:
+        if report["input"]["mode"] != "GENERATE":
+            raise ValueError("Face removal requires a new plan")
+        vertices.difference_update(report.get("wire_vertices", ()))
+        hidden = candidates
+    else:
+        hidden = hidden_faces(polygons, vertices)
     unrealized = candidates - hidden
     existing = set(report["existing_mask"]["hidden_faces"])
     return {
+        **({"output_mode": "FACE"} if direct else {}),
         "requested_faces": sorted(candidates),
         "removed_vertices": sorted(vertices),
         "hidden_faces": sorted(hidden),
@@ -137,5 +145,20 @@ def last_output_matches(report):
         return False
     previous = outputs[-1].get("plan") or {}
     current = report.get("output_plan") or {}
+    if previous.get("output_mode", "VERTEX") != current.get("output_mode", "VERTEX"):
+        return False
     return all(isinstance(previous.get(key), list) and previous[key] == current.get(key)
                for key in ("hidden_faces", "removed_vertices"))
+
+
+def removal_counts(report):
+    """Compare both methods once per revision, keeping panel draws constant-time."""
+    current = report["output_plan"]
+    if current.get("output_mode") == "FACE":
+        conservative = output_plan(dict(report, output_mode="VERTEX"))
+    else:
+        conservative = current
+    missed = conservative["kept_at_shared_vertices"]
+    faces, triangles = conservative["hidden_polygon_count"], conservative["hidden_triangle_count"]
+    return {"VERTEX": (faces, triangles),
+            "FACE": (faces + len(missed), triangles + sum(report["faces"][i]["triangles"] for i in missed))}
