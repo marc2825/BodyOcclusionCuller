@@ -103,8 +103,9 @@ def save_report(settings, report):
     stored["regions"] = regions.build(stored)
     if stored["input"]["mode"] == "GENERATE":
         stored["removal_counts"] = removal_counts(stored)
-    if "recheck" in stored and stored["recheck"]["key"] != inspection_key(stored):
-        del stored["recheck"]
+    for inspection in ("recheck", "experiment"):
+        if inspection in stored and stored[inspection]["key"] != inspection_key(stored):
+            del stored[inspection]
     token = uuid.uuid4().hex
     cache_report(token, stored)
     settings.result_json = json.dumps({"schema": REFERENCE_SCHEMA, "token": token}, separators=(",", ":"))

@@ -457,4 +457,5 @@ JA = {
     "Example": "例",
     "The last recheck found missing visible faces. Inspect them in Review.": "前回の再検査で見えていた面が消えました。「確認」で調べてください。",
     "Recheck latest copy": "最新のコピーを再検査",
+    "Self-occlusion experiment": "自己遮蔽の実験",
 }

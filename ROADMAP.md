@@ -25,6 +25,7 @@
 
 現在の判定は、検査したポーズでの有限個のサンプルに基づく候補です。これとは別に、次のような方式を検討しています。採用するかどうかは、合成データと実際のアバターでの比較で決めます。
 
+- 自己遮蔽の試行表示を追加しました。独立視線で消失する場合があり、自動出力への適用は保留です。
 - カメラの距離などで視点の範囲を指定し、その範囲から見えないことを確かめられた面だけを隠す
 - ポーズの範囲を指定し、検査していないポーズで見える可能性がある面を事前に示す
 - 細い開口部から見える面を、少ない計算で見つける
@@ -63,6 +64,7 @@ These are future plans, not promises about timing or content. They will change w
 
 The current verdicts are candidates based on a finite number of samples in the inspected poses. Separately, the following methods are being considered. Whether to adopt them will be decided by comparing them on synthetic data and on real avatars.
 
+- Self-occlusion trials remain diagnostic due to loss of visible skin on independent rays.
 - Specify a range of viewpoints, for example by camera distance, and hide only faces confirmed to be unseen from that range
 - Specify a range of poses, and show in advance the faces that may become visible in poses that were not inspected
 - Find faces visible through narrow openings with less computation

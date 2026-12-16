@@ -2172,10 +2172,19 @@ class UNDERWHERE_PT_recheck(ResultPanel, Panel):
         recheck_ui.draw(self.layout, context, current_report(context))
 
 
-# Optional tools reuse the editor's selection and error handling.
-from . import health_ui, output_ui, recheck_ui, regions_ui
+class UNDERWHERE_PT_occlusion(ResultPanel, Panel):
+    bl_label = "Self-occlusion experiment"
+    bl_idname = "UNDERWHERE_PT_occlusion"
+    bl_options = {'DEFAULT_CLOSED'}
 
-FEATURES = (health_ui, output_ui, recheck_ui, regions_ui)
+    def draw(self, context):
+        occlusion_ui.draw(stale_guard(self.layout, context.scene.underwhere), context, current_report(context))
+
+
+# Optional tools reuse the editor's selection and error handling.
+from . import health_ui, occlusion_ui, output_ui, recheck_ui, regions_ui
+
+FEATURES = (health_ui, occlusion_ui, output_ui, recheck_ui, regions_ui)
 CLASSES = (
     *(cls for module in FEATURES for cls in module.CLASSES),
 
@@ -2190,7 +2199,7 @@ CLASSES = (
     UNDERWHERE_UL_occluders, UNDERWHERE_UL_issues,
     UNDERWHERE_PT_main, UNDERWHERE_PT_inputs, UNDERWHERE_PT_inspection, UNDERWHERE_PT_options,
     UNDERWHERE_PT_materials, UNDERWHERE_PT_advanced, UNDERWHERE_PT_results, UNDERWHERE_PT_review,
-    UNDERWHERE_PT_reasons, UNDERWHERE_PT_faces, UNDERWHERE_PT_health, UNDERWHERE_PT_regions, UNDERWHERE_PT_recheck, UNDERWHERE_PT_output,
+    UNDERWHERE_PT_reasons, UNDERWHERE_PT_faces, UNDERWHERE_PT_health, UNDERWHERE_PT_regions, UNDERWHERE_PT_recheck, UNDERWHERE_PT_occlusion, UNDERWHERE_PT_output,
 )
 
 HANDLERS = [(bpy.app.handlers.load_pre, stop_jobs), (bpy.app.handlers.load_post, on_load),

@@ -50,6 +50,8 @@ In **Review → Independent recheck**, check the plan or the latest copy against
 
 When creating a new plan, compare **By vertex** (default) and **By face** under **Removal by method**. By face cuts every requested face on a copy, including those sharing vertices. Inspect **After output** and recheck for holes. Masked copies and existing mask repairs use the vertex method. Analyze resets the method.
 
+Open **Self-occlusion experiment** under **Review** to locate recorded rays crossing the Body in the current pose. A new plan with one pose, one closed Body, opaque two-sided materials, no shape keys and no manual choices can also preview faces screened by fixed keepers. Limits are 8,192 Body faces and 250,000 extra classification rays. Any detected loss or budget overrun suppresses the preview. Trial faces never change output.
+
 ## Export
 
 Old copies do not update. If the output changes, create a new copy. Check shading and custom normals along the boundary.

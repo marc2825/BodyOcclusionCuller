@@ -46,6 +46,15 @@ def benchmark():
     measure("Evaluate face removal", lambda: bpy.ops.underwhere.output_method(method='FACE'))
     assert workflow.read_report(s)["output_plan"]["hidden_polygon_count"] == n*n
     assert adapter.snapshot(ctx, s)[1] == r["fingerprint"]
+    measure("Body crossings (grid exceeds preview scope)", lambda: bpy.ops.underwhere.crossings())
+    assert workflow.read_report(s)["experiment"]["reason"] == "LIMIT"
+    import overhang
+    from underwhere import occlusion
+    for width in (.01, .035):
+        s, state, floor, _ = overhang.setup(width)
+        report = workflow.read_report(s)
+        result = measure(f"Overhang {width}", lambda: occlusion.inspect(state, report))
+        print(result["reason"], result["rays"], len(result["preview"]), overhang.grid_check(state, floor))
 
 
 underwhere.register()
