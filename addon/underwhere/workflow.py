@@ -209,6 +209,7 @@ def state_caption(report):
 def analyze_states(context, settings, base, fingerprint, states):
     scene = context.scene
     original = scene.frame_current, scene.frame_subframe
+    existing_hidden = set(base["existing_mask"]["hidden_faces"])
     merged = None
     sampled = []
     for number, (frame, subframe) in enumerate(states):
@@ -255,7 +256,7 @@ def analyze_states(context, settings, base, fingerprint, states):
                 if other["verdict"] == label and face["verdict"] != label:
                     face["witness"] = other["witness"]
                 face["verdict"] = label
-                face["finding"] = finding(label, face["face"] in base["existing_mask"]["hidden_faces"])
+                face["finding"] = finding(label, face["face"] in existing_hidden)
                 face["reason_codes"] = sorted(set(face["reason_codes"] + other["reason_codes"]))
                 face["user_assumed_materials"] = sorted(set(face["user_assumed_materials"] + other["user_assumed_materials"]))
                 for field in ("realized_probe_radius", "realized_max_leaf_edge"):

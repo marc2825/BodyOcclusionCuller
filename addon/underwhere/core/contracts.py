@@ -89,6 +89,7 @@ def output_plan(report):
     polygons = report["source_polygons"]
     vertices = conservative_vertices(polygons, candidates)
     hidden = hidden_faces(polygons, vertices)
+    unrealized = candidates - hidden
     existing = set(report["existing_mask"]["hidden_faces"])
     return {
         "requested_faces": sorted(candidates),
@@ -99,7 +100,7 @@ def output_plan(report):
         "candidate_area": sum(f["area"] for f in faces if f["verdict"] == CANDIDATE),
         "output_hidden_area": sum(f["area"] for f in faces if f["face"] in hidden),
         "unrealized_requested_area": sum(
-            f["area"] for f in faces if f["face"] in candidates - hidden),
+            f["area"] for f in faces if f["face"] in unrealized),
         "restored_existing_faces": sorted(existing - hidden),
         "newly_hidden_faces": sorted(hidden - existing),
         "manual_risk_faces": sorted(
@@ -111,5 +112,30 @@ def output_plan(report):
         "retained_uncertain_faces": sorted(
             face for face in hidden
             if verdict[face] == REVIEW and overrides.get(str(face)) != "HIDE"),
-        "kept_at_shared_vertices": sorted(candidates - hidden),
+        "kept_at_shared_vertices": sorted(unrealized),
     }
+
+
+def output_feedback(report):
+    """Derive UI counts without changing the verified or serialized plan."""
+    plan = report["output_plan"]
+    choices = report.get("overrides", {})
+    shared = plan["kept_at_shared_vertices"]
+    missed = [i for i in shared if choices.get(str(i)) == "HIDE"]
+    missed_risk = sum(report["faces"][i]["verdict"] != CANDIDATE for i in missed)
+    return {
+        "manual_unrealized_faces": missed,
+        "auto_unrealized_count": len(shared) - len(missed),
+        "realized_manual_risk_count": len(plan["manual_risk_faces"]) - missed_risk,
+    }
+
+
+def last_output_matches(report):
+    """Only physical changes invalidate the last copy within this analysis."""
+    outputs = report.get("outputs")
+    if not outputs:
+        return False
+    previous = outputs[-1].get("plan") or {}
+    current = report.get("output_plan") or {}
+    return all(isinstance(previous.get(key), list) and previous[key] == current.get(key)
+               for key in ("hidden_faces", "removed_vertices"))

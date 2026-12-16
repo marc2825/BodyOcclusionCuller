@@ -42,7 +42,7 @@ def reset():
 def material(name="Opaque", alpha=1.0):
     mat = bpy.data.materials.new(name)
     mat.use_nodes = True
-    mat.node_tree.nodes["Principled BSDF"].inputs["Alpha"].default_value = alpha
+    next(n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED").inputs["Alpha"].default_value = alpha
     return mat
 
 
@@ -102,3 +102,25 @@ def slit(width):
     shell.data.update()
     bpy.context.view_layer.update()
     return body, shell, s
+
+
+def square_grid(parts=1):
+    """Four rows of four visible faces, numbered from the lower left."""
+    reset()
+    s = bpy.context.scene.underwhere
+    polygons = [(i, i+1, i+6, i+5) for i in range(20) if i % 5 != 4]
+    for part in range(parts):
+        verts = [(x*.04 + part*.3, y*.04, 0) for y in range(5) for x in range(5)]
+        obj = mesh("Grid", verts, polygons, material("Skin"))
+        if part:
+            s.use_extra_bodies = True
+            s.extra_bodies.add().object = obj
+        else:
+            s.body = obj
+    shell = cube("Away", mat=material())
+    shell.location.x = 4
+    s.occluders.add().object = shell
+    bpy.context.view_layer.objects.active = s.body
+    s.body.select_set(True)
+    bpy.context.view_layer.update()
+    return s

@@ -9,11 +9,9 @@
 
 Model: [Shinano](https://booth.pm/en/items/6106863) (ポンデロニウム研究所)
 
-UnderWhere is a Blender Extension that analyzes which faces of a body mesh are hidden beneath clothing and creates either a mask to hide those faces or a copy with them removed. It leaves the original Body untouched and highlights faces that should remain visible or could not be reliably classified. It works entirely offline.
+UnderWhere samples the inspected poses and shows which Body faces are candidates and which the output will hide. You can keep the original and make a masked copy or reduce the polygon count on a separate copy. All processing runs offline.
 
-Removing the hidden faces has benefits such as:
-- **Lighter avatars:** fewer polygons.
-- **Less poke-through:** the body shows through the clothing less often when the avatar moves.
+Pink means **Marked to hide**. Shared vertices can keep those faces in the output. Select them in **Review**, and check the latest copy before export. Clothing fit and weights stay unchanged.
 
 > Tested on Blender 5.2.3 LTS for Windows.
 
@@ -53,7 +51,7 @@ When reporting a bug, please attach a report generated with **Export Shareable R
 
 ## Development
 
-The extension uses only Python's standard library and modules bundled with Blender.
+Use Python 3.11 or later for the scripts and Blender 5.2.0 or later for the extension. The extension uses only Python's standard library and modules bundled with Blender.
 
 ```bash
 python3 scripts/extension/run_tests.py --blender /path/to/blender        # Run tests
@@ -61,7 +59,7 @@ python3 scripts/extension/package_extension.py --blender /path/to/blender # Buil
 blender -b --factory-startup --python scripts/extension/create_sample.py  # Generate demo
 ```
 
-On every push to `main` and every pull request, GitHub Actions runs the tests and validates the ZIP with Blender for Linux. To release, update the version in `blender_manifest.toml` and `CHANGELOG.md`, then run `git tag v1.0.0` and `git push origin v1.0.0`. After the tests pass, a draft release is created with the ZIP, its SHA-256 and the demo attached; review it and publish it.
+On every push to `main` and every pull request, GitHub Actions runs the tests and validates the ZIP with Blender for Linux.
 
 ## License
 

@@ -739,7 +739,7 @@ def preview(context, report, mode, show=None):
             mat[OWNER] = "PREVIEW"
             mat.diffuse_color = color
             mat.use_nodes = True
-            shader = mat.node_tree.nodes.get("Principled BSDF")
+            shader = next(n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
             shader.inputs["Base Color"].default_value = color
             mesh.materials.append(mat)
         visible = [f for f in report["faces"] if f["face"] not in hidden]

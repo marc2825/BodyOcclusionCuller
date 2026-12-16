@@ -24,17 +24,25 @@ Collapsed sections hold the rest. **Poses and purpose**: inspect the current pos
 
 ## Review
 
-**Result** shows how many faces can be removed, as a count and a share, and the verdicts: **Hideable** (green), **Visible** (blue) and **Unsure** (yellow). When checking an existing mask, red marks visible faces it hides and purple unsure faces it hides. Your own choices show as pink (**Hidden by you**) and white (**Kept by you**).
+**Result** shows how many faces can be removed, as a count and a share, and the verdicts: **Hideable** (green), **Visible** (blue) and **Unsure** (yellow). When checking an existing mask, red marks visible faces it hides and purple unsure faces it hides. Your own choices show as pink (**Marked to hide**) and white (**Kept by you**).
 
 **Next steps** lists what still needs a person, most important first: points to check before export, clothing materials that leave faces unsure (with an **Opaque** switch and **Analyze again** right there), and the unsure faces left (with buttons to start picking them). When nothing is left, it offers **Go to Export**.
 
 The verdict colours appear as soon as the analysis finishes, **Beside the Body** (default: a coloured copy; if the colours do not show, press **Show colours in this view**) or **On the Body** (drawn on the Body itself; nothing is added to the scene). On the Body, **Show through clothing** keeps the colours visible under the clothing, **Opacity** sets their strength, faces are picked on the Body, and the colours fade while you edit the Body so the selection stays visible. **Show** switches between **Verdicts** (click a legend colour to show or hide it), **Before / After** (existing mask versus output), **After output**, **Without mask** and **Poses** (the share of inspected frames that hide each face; the verdict still keeps any face seen in one frame).
 
-To decide unsure faces: under **Choose faces**, pick where to select (**Comparison** or **Body**), press **Box**, **Lasso** or **Brush** (mouse wheel resizes) and drag. Shift adds, Ctrl removes, and switching tools keeps the selection. Under **Decide**, press **Keep**, **Hide** or **Clear choice**; the comparison is redrawn and you can go on selecting. Press **Done** to return to Object Mode. With **Only change unsure faces** (default) a rough selection never changes decided faces. **Select by reason** and **One face at a time** (collapsed) select by cause or step through single faces with **Select**, **Next** and **View ray**. Everything is undoable and the original verdicts stay recorded. The comparison is only a view: after deleting or adding faces on it, Keep and Hide are refused until you press **Update**.
+To decide unsure faces: under **Choose faces**, pick where to select (**Comparison** or **Body**), press **Box**, **Lasso** or **Brush** (mouse wheel resizes) and drag. Shift adds, Ctrl removes, and switching tools keeps the selection. Under **Decide**, press **Keep**, **Hide** or **Clear choice**; the comparison is redrawn and you can go on selecting. Press **Done** to return to Object Mode. With **Only change unsure faces** (default) Keep and Hide only affect unsure faces and existing mask issues. Clear choice can reset all selected faces. **Select by reason** and **One face at a time** (collapsed) select by cause or step through single faces with **Select**, **Next** and **View ray**. Everything is undoable and the original verdicts stay recorded. The comparison is only a view: after deleting or adding faces on it, Keep and Hide are refused until you press **Update**.
 
-When checking an existing mask, visible faces are always shown again. **Show visible and unsure faces again** (default) also restores unsure faces; **Show visible faces again** keeps the existing mask there and reports how many unsure faces stay hidden.
+When checking an existing mask, the automatic policy restores visible faces. Manual choices take precedence afterwards. **Show visible and unsure faces again** (default) also restores unsure faces; **Show visible faces again** tries to retain the existing mask there and reports how many unsure faces stay hidden.
+
+### A face marked to hide is still there
+
+The Mask and standard deletion outputs remove a vertex only when all its incident faces are requested. Removing even one vertex hides its face. On a 4×4 grid a single interior face marked to hide stays because every vertex also belongs to a face that must remain. Use **Select remaining Hide faces** to inspect it. Keep the result or use **Clear choice** or **Keep**. Check the nearby skin before adding any Hide choices.
+
+**View ray** aligns the view and frame with one recorded sample. It may cross the Body or hit an uncertain material. Moving clothing, outfit changes and untested expressions can expose more skin. Remove moving parts from the clothing list and analyze again if you do not want to rely on them. If none remain, check by hand.
 
 ## Export
+
+Old copies do not update. If the output changes, create a new copy. Check shading and custom normals along the boundary.
 
 - **Create masked copy** hides the faces with a Mask modifier; easy to undo.
 - **Create copy with faces removed** deletes them and keeps shape keys, UVs, weights and the Armature.
@@ -44,7 +52,7 @@ A Mask modifier cannot be applied to a mesh with shape keys, so use the copy wit
 ## Materials and supported setups
 
 - Only a directly connected Principled BSDF with constant Alpha 1, Transmission 0, no backface culling and no volume/displacement is trusted automatically. MToon and alpha-textured materials end up Unsure.
-- **Opaque** declares a material fully opaque on both sides. It is recorded as your statement, is unavailable for backface-culled materials, and must not be used for textures with cut-out holes. Materials that really animate (an action, driver or NLA with content) are not trusted; an empty animation container is fine.
+- **Opaque** declares a material fully opaque on both sides. It is recorded as your statement, is unavailable for backface-culled materials, and must not be used for textures with cut-out holes. Materials that really animate (an action, driver or NLA with content) are not trusted automatically. Opaque can override this and unsupported shaders. Check every pose before using it. An empty animation container is fine.
 - Armature deformation, shape keys and Solidify on clothing are supported. Clothing whose openings cannot be resolved is named under Next steps and never used to hide faces automatically.
 - Body modifiers that change topology (Subdivision, Mirror, Geometry Nodes, …) are refused.
 - A Body larger than 10 m in world space (for example a 100x FBX import) is sampled at human scale. Tiny object scales (such as 0.0001 from FBX) are fine when the world size is correct.
@@ -55,6 +63,6 @@ The Body itself never hides other faces, so a garment with an open back may keep
 
 Results are not saved in the .blend file. Analyze again after reopening a file, re-enabling the Extension or changing inputs; the top of the sidebar explains why and offers **Analyze again**. Your Keep and Hide choices are saved in the file and restored automatically while the Body's faces are unchanged; **Clear** removes them all.
 
-**Export shareable report** contains counts, reasons and versions only — no geometry, names or personal paths. Use it for bug reports. **Include full diagnostics** adds mesh data; do not share it.
+**Export shareable report** contains counts, inspected frames, reasons, timings and versions. It omits geometry, names and personal paths. Use it for bug reports. **Include full diagnostics** adds mesh data; do not share it.
 
 License: Original License (free to use, and what you make with it is yours; redistributing or selling the add-on itself is not permitted), Copyright (c) 2026 marc2825. No network access or telemetry.
