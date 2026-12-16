@@ -42,6 +42,8 @@ The Mask and standard deletion outputs remove a vertex only when all its inciden
 
 On a deleted copy, UnderWhere checks retained points, edges, faces and corners against the original. It restores custom normals and checks shape keys, weights, UVs, colours, materials and sharp boundaries. A failed check cancels creation. Inspect automatic shading and loose edges after FBX export.
 
+Use **Review → Mesh health** to check the current pose. Select affected faces or go to a generated Solidify face. Open loops can be intentional. Check duplicate or collapsed surfaces, winding, non-manifold edges, possible self-intersections between nonadjacent faces and Body/clothing intersections. An overlap alone cannot establish visible poke-through. Verdicts stay unchanged.
+
 ## Export
 
 Old copies do not update. If the output changes, create a new copy. Check shading and custom normals along the boundary.

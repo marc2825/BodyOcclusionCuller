@@ -2132,7 +2132,22 @@ def freshness_timer():
     return 0.75
 
 
+class UNDERWHERE_PT_health(ResultPanel, Panel):
+    bl_label = "Mesh health"
+    bl_idname = "UNDERWHERE_PT_health"
+    bl_options = {'DEFAULT_CLOSED'}
+
+    def draw(self, context):
+        health_ui.draw(stale_guard(self.layout, context.scene.underwhere), context, current_report(context))
+
+
+# Optional tools reuse the editor's selection and error handling.
+from . import health_ui
+
+FEATURES = (health_ui,)
 CLASSES = (
+    *(cls for module in FEATURES for cls in module.CLASSES),
+
     UNDERWHERE_Issue, UNDERWHERE_Occluder, UNDERWHERE_Settings, UNDERWHERE_OT_setup, UNDERWHERE_OT_occluder,
     UNDERWHERE_OT_body_part,
     UNDERWHERE_OT_preflight, UNDERWHERE_OT_analyze, UNDERWHERE_OT_cancel,
@@ -2144,7 +2159,7 @@ CLASSES = (
     UNDERWHERE_UL_occluders, UNDERWHERE_UL_issues,
     UNDERWHERE_PT_main, UNDERWHERE_PT_inputs, UNDERWHERE_PT_inspection, UNDERWHERE_PT_options,
     UNDERWHERE_PT_materials, UNDERWHERE_PT_advanced, UNDERWHERE_PT_results, UNDERWHERE_PT_review,
-    UNDERWHERE_PT_reasons, UNDERWHERE_PT_faces, UNDERWHERE_PT_output,
+    UNDERWHERE_PT_reasons, UNDERWHERE_PT_faces, UNDERWHERE_PT_health, UNDERWHERE_PT_output,
 )
 
 HANDLERS = [(bpy.app.handlers.load_pre, stop_jobs), (bpy.app.handlers.load_post, on_load),

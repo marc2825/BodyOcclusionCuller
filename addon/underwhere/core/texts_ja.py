@@ -450,4 +450,5 @@ JA = {
     "Shared vertices keep {count} faces from the automatic hide list.": "自動で隠す対象のうち {count} 面が、頂点の共有で残ります。",
     "For FBX, create a copy with faces removed.": "FBX には面を削除したコピーを作ってください。",
     "Could not preserve mesh data ({detail}). No copy was created.": "メッシュのデータを保持できず、コピーの作成を中止しました（{detail}）。",
+    "Mesh health": "メッシュの健全性",
 }

@@ -10,6 +10,8 @@ VERSION = tomllib.loads(Path(__file__).with_name("blender_manifest.toml").read_t
 
 def register():
     from . import i18n, overlay, ui
+    for feature in ui.FEATURES:
+        i18n.JA.update(feature.JA)
     i18n.register()
     try:
         ui.register()

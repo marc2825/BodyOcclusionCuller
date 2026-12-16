@@ -48,8 +48,10 @@ def opening_targets(objects, limit=64):
                 adjacency.setdefault(a, set()).add(b)
                 adjacency.setdefault(b, set()).add(a)
         unseen = set(adjacency)
-        while unseen:
-            stack = [min(unseen)]
+        for seed in sorted(unseen):
+            if seed not in unseen:
+                continue
+            stack = [seed]
             component = set()
             while stack:
                 vertex = stack.pop()
