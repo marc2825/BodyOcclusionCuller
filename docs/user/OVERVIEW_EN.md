@@ -40,6 +40,8 @@ The Mask and standard deletion outputs remove a vertex only when all its inciden
 
 **View ray** aligns the view and frame with one recorded sample. It may cross the Body or hit an uncertain material. Moving clothing, outfit changes and untested expressions can expose more skin. Remove moving parts from the clothing list and analyze again if you do not want to rely on them. If none remain, check by hand.
 
+On a deleted copy, UnderWhere checks retained points, edges, faces and corners against the original. It restores custom normals and checks shape keys, weights, UVs, colours, materials and sharp boundaries. A failed check cancels creation. Inspect automatic shading and loose edges after FBX export.
+
 ## Export
 
 Old copies do not update. If the output changes, create a new copy. Check shading and custom normals along the boundary.

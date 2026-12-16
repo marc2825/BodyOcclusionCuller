@@ -79,6 +79,7 @@ INFORMATIONAL_REASONS = {"EXPOSURE_WITNESS", "ALL_REQUIRED_FINITE_SAMPLES_OCCLUD
 #: How an error code reads to a person: what happened and how to fix it.
 #: {name} is the object named in the message, {detail} the whole message.
 ERROR_TEXT = {
+    "OUTPUT_PRESERVATION_FAILED": "Could not preserve mesh data ({detail}). No copy was created.",
     "COPY_OUTDATED": "The output has changed. Create a new copy.",
     "COPY_UNAVAILABLE": "Some output copies are missing or cannot be selected.",
     "FACE_SELECTION_UNAVAILABLE": "Some Body faces cannot be selected separately.",

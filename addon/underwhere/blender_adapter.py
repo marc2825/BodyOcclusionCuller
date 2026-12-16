@@ -8,7 +8,7 @@ import math
 import bpy
 from mathutils import Vector
 
-from . import VERSION
+from . import VERSION, preservation
 from .core.contracts import hidden_faces, mask_removed_vertices, output_plan
 
 OWNER = "underwhere_owner"
@@ -541,19 +541,9 @@ def duplicate_part(context, body, target, report, plan, part, deleted):
         if counts != expected:
             raise InputError(f"OUTPUT_EVALUATION_MISMATCH: expected {expected}, evaluated {counts}")
         if deleted:
-            # BMesh preserves shape-key layers, UVs and deform weights while
-            # removing the same conservative vertex set as the verified Mask.
-            import bmesh
             duplicate.modifiers.remove(mod)
-            bm = bmesh.new()
-            try:
-                bm.from_mesh(duplicate.data)
-                bm.verts.ensure_lookup_table()
-                bmesh.ops.delete(bm, geom=[bm.verts[i] for i in removed], context='VERTS')
-                bm.to_mesh(duplicate.data)
-                duplicate.data.update()
-            finally:
-                bm.free()
+            preservation.delete_geometry(duplicate.data, vertices=removed, source=body.data)
+            preservation.verify_bindings(body, duplicate)
             counts = evaluated_counts(context, duplicate)
             if counts != expected:
                 raise InputError("DELETED_COPY_EVALUATION_MISMATCH")
