@@ -6,6 +6,14 @@ A Blender Extension that finds body faces hidden under clothing and produces a m
 
 The 1.8.0 prerelease was tested on Blender 5.2.3 LTS (Linux / WSL). The interface follows Blender's language setting (English or Japanese).
 
+## Checks in 1.8.1
+
+Use a separate mesh datablock for each Body part. If you made linked duplicates with Alt+D, make their mesh data single-user on a working copy before analysis.
+
+Clothing with openings triggers extra world-space rays. A candidate touching unconfirmed faces at every vertex gets a finer check. Inspect narrow gaps in actual poses and recheck the latest copy. The check rejects copies hidden from the render. Repeat the check after editing a copy and recreate it if the geometry no longer matches.
+
+Esc or Cancel stops the mesh health check. The self-occlusion experiment accepts mildly curved quads after checking the evaluated triangle normals. It stops at the opening limit. Full diagnostics contain mesh data and cannot be combined with the optional review summary.
+
 ## Install
 
 Download the Extension ZIP from [GitHub Releases](https://github.com/marc2825/BodyOcclusionCuller/releases) and use **Preferences → Get Extensions → Install from Disk**. Open the **UnderWhere** tab in the 3D View sidebar (N).

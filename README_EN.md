@@ -13,6 +13,8 @@ UnderWhere samples the inspected poses and shows which Body faces are candidates
 
 Pink means **Marked to hide**. Shared vertices can keep those faces in the output. Select them in **Review**, and check the latest copy before export. Clothing fit and weights stay unchanged.
 
+> Development build 1.8.1 adds checks around openings and fixes Body part migration, shape key preservation and copy rechecks. [Changelog](CHANGELOG.md)
+>
 > Version 1.8.0 is a prerelease. Automated tests ran on Blender 5.2.3 LTS under Linux / WSL. Windows checks for this build are pending.
 
 ## Installation
@@ -44,7 +46,7 @@ The classification results are estimates based on a finite number of samples fro
 
 Always inspect the exported model in the poses in which it will actually be used.
 
-When reporting a bug, please attach a report generated with **Export Shareable Report**. These reports do not contain mesh geometry or object names. Do not publicly share full diagnostic data (**Private full diagnostics**) or purchased models.
+When reporting a bug, please attach a report generated with **Export shareable report**. These reports do not contain mesh geometry or object names. Do not publicly share full diagnostic data (**Include full diagnostics (contains mesh data)**) or purchased models.
 
 ## Documentation
 
@@ -71,5 +73,7 @@ On every push to `main` and every pull request, GitHub Actions runs the tests an
 ## License
 
 [Original License](LICENSE) (custom terms). Copyright (c) 2026 marc2825
+
+The [distribution review](docs/testing/DISTRIBUTION.md) is ongoing. The license remains unchanged.
 
 The add-on is free to use for any purpose, including commercial work, and avatars and outfits you make with it are yours to use and sell. You may not redistribute or sell the add-on itself, modified or not; to share it, link to this repository or its [Releases](https://github.com/marc2825/BodyOcclusionCuller/releases).
