@@ -29,6 +29,8 @@ The sidebar has three steps: **Set up**, **Review** and **Export**. It follows B
 2. **Review:** the verdict colours appear, beside the Body or on the Body itself, as you choose. Green faces are hideable, blue faces are visible, and yellow faces are unsure. Follow **Next steps** and choose **Keep** or **Hide** for the unsure faces.
 3. **Export:** press **Create masked copy**, or **Create copy with faces removed** for FBX export to VRChat.
 
+In **Review**, use **Mesh health** to inspect geometry and **Problem regions** to select neighboring faces with the same evidence. Openings such as cuffs may be intentional.
+
 For more details, see the [User Guide](docs/user/OVERVIEW_EN.md). Japanese: [操作ガイド](docs/user/QUICKSTART_JA.md).
 
 ## Limitations

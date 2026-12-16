@@ -44,6 +44,8 @@ On a deleted copy, UnderWhere checks retained points, edges, faces and corners a
 
 Use **Review → Mesh health** to check the current pose. Select affected faces or go to a generated Solidify face. Open loops can be intentional. Check duplicate or collapsed surfaces, winding, non-manifold edges, possible self-intersections between nonadjacent faces and Body/clothing intersections. An overlap alone cannot establish visible poke-through. Verdicts stay unchanged.
 
+Open **Problem regions** to inspect existing mask issues, review faces, intersections and missed manual hides in priority and area order. Visit the representative frame or ray, then return to the starting frame to select faces. Check affected faces and changes before confirming a batch edit. Intersections alone cannot establish visible poke-through.
+
 ## Export
 
 Old copies do not update. If the output changes, create a new copy. Check shading and custom normals along the boundary.

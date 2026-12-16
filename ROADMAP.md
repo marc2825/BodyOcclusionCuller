@@ -18,7 +18,7 @@
 - アルファクリップ（切り抜き）素材の判定
 - GPU による高速なプレビュー（判定の根拠には使いません）
 - 衣装を突き抜ける身体の修正。身体の形を変える操作なので、非表示の判定とは別の機能として扱います。
-- 判定の根拠の説明可能性
+- メッシュの健全性と問題領域の表示は実装済みです。複雑な原因の説明を改善します。
 - extensions.blender.org での公開。同プラットフォームは add-on に GPL-3.0-or-later を求めるため、当面は Original License のまま GitHub と BOOTH で配布し、完成度が高まった段階でライセンスと合わせて検討します。
 
 ## 新しい判定方式
@@ -56,7 +56,7 @@ These are future plans, not promises about timing or content. They will change w
 - Judging alpha-clip (cutout) materials
 - A fast GPU preview (never used as evidence for verdicts)
 - Fixing a body that pokes through clothing. This changes the shape of the body, so it will be a separate feature from the hiding verdicts.
-- Making the evidence behind verdicts explainable
+- Improve explanations for complex cases beyond the current mesh health and problem regions panels
 - Publishing on extensions.blender.org. The platform requires GPL-3.0-or-later for add-ons, so for now the add-on stays under the Original License and is distributed on GitHub and BOOTH; publishing there, together with the license, will be considered once the add-on is more mature.
 
 ### New decision methods

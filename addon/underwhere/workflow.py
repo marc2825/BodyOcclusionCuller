@@ -8,7 +8,7 @@ import uuid
 
 import bpy
 
-from . import blender_adapter as adapter
+from . import blender_adapter as adapter, regions
 from .analysis import analyze_steps
 from .core.contracts import output_plan
 from .core.contracts import aggregate, finding, CANDIDATE, KEEP, REVIEW
@@ -95,6 +95,7 @@ def save_report(settings, report):
     stored["overrides"] = report.get("overrides", {}).copy()
     stored["outputs"] = list(report.get("outputs", []))
     stored["output_plan"] = output_plan(stored)
+    stored["regions"] = regions.build(stored)
     token = uuid.uuid4().hex
     cache_report(token, stored)
     settings.result_json = json.dumps({"schema": REFERENCE_SCHEMA, "token": token}, separators=(",", ":"))
@@ -134,7 +135,10 @@ def fresh_report(context, settings, *, verify=True):
     try:
         with object_mode(context, settings):
             _, fingerprint = adapter.snapshot(context, settings)
-            validate_states(context, settings, report)
+            # frame_set can reset unkeyed animation edits. Reject a changed
+            # current input before touching the timeline.
+            if fingerprint == report["fingerprint"]:
+                validate_states(context, settings, report)
     except Exception:
         settings.status = "STALE: input is no longer supported"
         raise
@@ -184,10 +188,12 @@ def selected_frames(settings):
 def validate_states(context, settings, report):
     """Future sampled-frame animation edits may leave the current pose unchanged."""
     states = [state for state in report.get('sampled_states', []) if 'fingerprint' in state]
-    if not states:
-        return
     scene = context.scene
     original = scene.frame_current, scene.frame_subframe
+    # Callers already compared the current snapshot.
+    states = [s for s in states if (s['frame'], s['subframe']) != original]
+    if not states:
+        return
     try:
         for state in states:
             scene.frame_set(state['frame'], subframe=state['subframe'])
@@ -212,6 +218,7 @@ def analyze_states(context, settings, base, fingerprint, states):
     existing_hidden = set(base["existing_mask"]["hidden_faces"])
     merged = None
     sampled = []
+    evidence = {}
     for number, (frame, subframe) in enumerate(states):
         if number == 0:
             state, state_fingerprint = base, fingerprint
@@ -236,6 +243,7 @@ def analyze_states(context, settings, base, fingerprint, states):
                        "progress": (number + step['progress']) / len(states)}
         finally:
             iterator.close()
+        regions.capture_state(evidence, result, number)
         for issue in result['occluder_issues']:
             issue['frame'] = frame
         sampled.append({"frame": frame, "subframe": subframe, "counts": result["counts"],
@@ -268,6 +276,7 @@ def analyze_states(context, settings, base, fingerprint, states):
             merged["assumptions"]["opaque_materials"] = sorted(set(
                 merged["assumptions"]["opaque_materials"] + result["assumptions"]["opaque_materials"]))
     merged["sampled_states"] = sampled
+    merged["region_evidence"] = evidence
     merged['area_reference_state'] = {'frame': base['frame'], 'subframe': base['subframe']}
     merged['input']['frame'] = base['frame']
     merged['input']['subframe'] = base['subframe']

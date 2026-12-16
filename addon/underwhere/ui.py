@@ -423,6 +423,7 @@ class UNDERWHERE_Settings(PropertyGroup):
     progress: FloatProperty(min=0.0, max=1.0, subtype='FACTOR', options={'SKIP_SAVE'})
     cancel_requested: BoolProperty(options={'SKIP_SAVE'})
     ui_step: EnumProperty(name="Step", items=STEPS, default='SETUP', translation_context=CTX)
+    region_index: IntProperty(name="Region", min=1, default=1, options={'SKIP_SAVE'}, translation_context=CTX)
     face_index: IntProperty(name="Face", min=0, translation_context=CTX)
     selection_target: EnumProperty(name="Select on", translation_context=CTX, items=[
         ('COMPARISON', "Comparison", "Select on the coloured copy beside the Body"),
@@ -2141,10 +2142,19 @@ class UNDERWHERE_PT_health(ResultPanel, Panel):
         health_ui.draw(stale_guard(self.layout, context.scene.underwhere), context, current_report(context))
 
 
-# Optional tools reuse the editor's selection and error handling.
-from . import health_ui
+class UNDERWHERE_PT_regions(ResultPanel, Panel):
+    bl_label = "Problem regions"
+    bl_idname = "UNDERWHERE_PT_regions"
+    bl_options = {'DEFAULT_CLOSED'}
 
-FEATURES = (health_ui,)
+    def draw(self, context):
+        regions_ui.draw(self.layout, context, current_report(context))
+
+
+# Optional tools reuse the editor's selection and error handling.
+from . import health_ui, regions_ui
+
+FEATURES = (health_ui, regions_ui)
 CLASSES = (
     *(cls for module in FEATURES for cls in module.CLASSES),
 
@@ -2159,7 +2169,7 @@ CLASSES = (
     UNDERWHERE_UL_occluders, UNDERWHERE_UL_issues,
     UNDERWHERE_PT_main, UNDERWHERE_PT_inputs, UNDERWHERE_PT_inspection, UNDERWHERE_PT_options,
     UNDERWHERE_PT_materials, UNDERWHERE_PT_advanced, UNDERWHERE_PT_results, UNDERWHERE_PT_review,
-    UNDERWHERE_PT_reasons, UNDERWHERE_PT_faces, UNDERWHERE_PT_health, UNDERWHERE_PT_output,
+    UNDERWHERE_PT_reasons, UNDERWHERE_PT_faces, UNDERWHERE_PT_health, UNDERWHERE_PT_regions, UNDERWHERE_PT_output,
 )
 
 HANDLERS = [(bpy.app.handlers.load_pre, stop_jobs), (bpy.app.handlers.load_post, on_load),
