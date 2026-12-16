@@ -6,7 +6,7 @@
 
 - **様々な実アバターでの検証**：判定の妥当性と処理時間を確かめ、頑健性の向上を目指します。
 - **処理の高速化**：CPU のまま、サンプリングの計算をまとめて速くします。
-- 記録した光線への移動と横の比較表示は実装済みです。出力前後の違いをさらに確認しやすくします。
+- 出力予定と作成済みコピーの独立再検査を追加しました。細い隙間の見逃しや過検出を検証します。
 - **更新の通知**：拡張機能リポジトリから配布し、新しい版が出たら Blender の Get Extensions に表示して、そこから更新できるようにします。（案：GitHub Pages に専用のリポジトリを用意します。更新の確認は、Allow Online Access がオンのときに Blender 本体が行います。UnderWhere 自体はこれまでどおりネットワークに接続しません。）
 - **BOOTH での頒布**：GitHub Releases に加えて、BOOTH でも入手できるようにします。
 - **デモ動画の撮影**：操作方法を中心に、使い方を紹介する動画を作ります。
@@ -44,7 +44,7 @@ These are future plans, not promises about timing or content. They will change w
 
 - **Testing on a variety of real avatars:** check that the verdicts hold up and how long processing takes, and make the analysis more robust.
 - **Faster processing:** still on the CPU, speed up sampling by batching its calculations.
-- View ray and the side-by-side comparison are available. We plan to make output changes easier to inspect.
+- Plans and copies now support independent rechecks. Measure misses and false alarms at thin openings.
 - **Update notifications:** distribute through an extension repository, so that new versions appear in Blender's Get Extensions and can be updated from there. (Plan: a dedicated repository on GitHub Pages. Blender itself checks for updates, only while Allow Online Access is on; UnderWhere itself still never connects to the network.)
 - **Distribution on BOOTH:** make the add-on available on BOOTH as well as on GitHub Releases.
 - **Demo video:** record a video that introduces the add-on, focusing mainly on how to operate it.

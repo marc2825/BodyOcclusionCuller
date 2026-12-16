@@ -46,6 +46,8 @@ Use **Review → Mesh health** to check the current pose. Select affected faces 
 
 Open **Problem regions** to inspect existing mask issues, review faces, intersections and missed manual hides in priority and area order. Visit the representative frame or ray, then return to the starting frame to select faces. Check affected faces and changes before confirming a batch edit. Intersections alone cannot establish visible poke-through.
 
+In **Review → Independent recheck**, check the plan or the latest copy against the whole unmasked Body. Inspect lost faces, manual hides and newly revealed faces, then follow an example ray. Per frame the check uses at most 32,768 outside-in rays and up to 32 rim targets. Geometry is two-sided and unverified clothing materials are ignored. False alarms and missed openings are possible even with no reported change. Repeat after editing the copy.
+
 ## Export
 
 Old copies do not update. If the output changes, create a new copy. Check shading and custom normals along the boundary.

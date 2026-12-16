@@ -88,6 +88,11 @@ def restore_choices(settings, report):
     return len(report["overrides"])
 
 
+def inspection_key(report):
+    return adapter.digest([report["run_id"], report["output_verification"]["plan_digest"],
+                           report["overrides"], len(report["outputs"])])
+
+
 def save_report(settings, report):
     # Undo stores only a tiny immutable revision reference. Geometry/evidence
     # stays in bounded session memory; revisions share those immutable arrays.
@@ -96,6 +101,8 @@ def save_report(settings, report):
     stored["outputs"] = list(report.get("outputs", []))
     stored["output_plan"] = output_plan(stored)
     stored["regions"] = regions.build(stored)
+    if "recheck" in stored and stored["recheck"]["key"] != inspection_key(stored):
+        del stored["recheck"]
     token = uuid.uuid4().hex
     cache_report(token, stored)
     settings.result_json = json.dumps({"schema": REFERENCE_SCHEMA, "token": token}, separators=(",", ":"))

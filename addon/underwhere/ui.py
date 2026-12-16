@@ -424,6 +424,7 @@ class UNDERWHERE_Settings(PropertyGroup):
     cancel_requested: BoolProperty(options={'SKIP_SAVE'})
     ui_step: EnumProperty(name="Step", items=STEPS, default='SETUP', translation_context=CTX)
     region_index: IntProperty(name="Region", min=1, default=1, options={'SKIP_SAVE'}, translation_context=CTX)
+    example_index: IntProperty(name="Example", min=1, default=1, options={'SKIP_SAVE'}, translation_context=CTX)
     face_index: IntProperty(name="Face", min=0, translation_context=CTX)
     selection_target: EnumProperty(name="Select on", translation_context=CTX, items=[
         ('COMPARISON', "Comparison", "Select on the coloured copy beside the Body"),
@@ -1431,6 +1432,8 @@ def missed_message(feedback):
 
 
 def output_warnings(report, feedback):
+    if report.get("recheck", {}).get("lost"):
+        yield {"text": t("The last recheck found missing visible faces. Inspect them in Review."), "actions": []}
     missed = missed_message(feedback)
     if missed:
         yield {"text": missed, "actions": [("select_unrealized",)]}
@@ -1947,6 +1950,8 @@ class UNDERWHERE_PT_output(SubPanel, Panel):
                 box.operator("underwhere.select_output", text=t("Select the copy"), icon='RESTRICT_SELECT_OFF',
                              translate=False)
                 column = box.column(align=True)
+                if context.mode == 'OBJECT':
+                    box.operator("underwhere.recheck", text=t("Recheck latest copy"), translate=False).actual = True
                 if outputs[-1]["kind"] == "DELETED_COPY":
                     advice = t("For FBX, select the copy and its Armature, then export with Selected Objects "
                                "on and Apply Modifiers off.")
@@ -2151,10 +2156,19 @@ class UNDERWHERE_PT_regions(ResultPanel, Panel):
         regions_ui.draw(self.layout, context, current_report(context))
 
 
-# Optional tools reuse the editor's selection and error handling.
-from . import health_ui, regions_ui
+class UNDERWHERE_PT_recheck(ResultPanel, Panel):
+    bl_label = "Independent recheck"
+    bl_idname = "UNDERWHERE_PT_recheck"
+    bl_options = {'DEFAULT_CLOSED'}
 
-FEATURES = (health_ui, regions_ui)
+    def draw(self, context):
+        recheck_ui.draw(self.layout, context, current_report(context))
+
+
+# Optional tools reuse the editor's selection and error handling.
+from . import health_ui, recheck_ui, regions_ui
+
+FEATURES = (health_ui, recheck_ui, regions_ui)
 CLASSES = (
     *(cls for module in FEATURES for cls in module.CLASSES),
 
@@ -2169,7 +2183,7 @@ CLASSES = (
     UNDERWHERE_UL_occluders, UNDERWHERE_UL_issues,
     UNDERWHERE_PT_main, UNDERWHERE_PT_inputs, UNDERWHERE_PT_inspection, UNDERWHERE_PT_options,
     UNDERWHERE_PT_materials, UNDERWHERE_PT_advanced, UNDERWHERE_PT_results, UNDERWHERE_PT_review,
-    UNDERWHERE_PT_reasons, UNDERWHERE_PT_faces, UNDERWHERE_PT_health, UNDERWHERE_PT_regions, UNDERWHERE_PT_output,
+    UNDERWHERE_PT_reasons, UNDERWHERE_PT_faces, UNDERWHERE_PT_health, UNDERWHERE_PT_regions, UNDERWHERE_PT_recheck, UNDERWHERE_PT_output,
 )
 
 HANDLERS = [(bpy.app.handlers.load_pre, stop_jobs), (bpy.app.handlers.load_post, on_load),

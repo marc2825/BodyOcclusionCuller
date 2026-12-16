@@ -31,6 +31,8 @@ The sidebar has three steps: **Set up**, **Review** and **Export**. It follows B
 
 In **Review**, use **Mesh health** to inspect geometry and **Problem regions** to select neighboring faces with the same evidence. Openings such as cuffs may be intentional.
 
+After export preparation, use **Recheck latest copy** and inspect changes under **Review → Independent recheck**.
+
 For more details, see the [User Guide](docs/user/OVERVIEW_EN.md). Japanese: [操作ガイド](docs/user/QUICKSTART_JA.md).
 
 ## Limitations

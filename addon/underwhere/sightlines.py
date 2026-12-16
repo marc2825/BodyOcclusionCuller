@@ -1,0 +1,157 @@
+"""Outside-in, two-sided geometric comparison independent of classification rays."""
+from collections import Counter
+import math
+
+from mathutils import Vector
+from mathutils.bvhtree import BVHTree
+from mathutils.kdtree import KDTree
+
+CLOTHING = -1
+BACKGROUND = -2
+RAY_LIMIT = 32768
+WINDOW_LIMIT = 32
+
+
+def _index(vertices, triangles):
+    if not triangles:
+        return None, ()
+    ids, corners = zip(*triangles)
+    return BVHTree.FromPolygons(vertices, corners, all_triangles=True), ids
+
+
+def _hit(index, eye, direction):
+    tree, ids = index
+    if tree is not None:
+        point, _, i, _ = tree.ray_cast(eye, direction)
+        if i is not None:
+            return ids[i], point
+    return BACKGROUND, None
+
+
+class Comparison:
+    """Compare first visible source IDs, including skin newly seen through a hole."""
+
+    def __init__(self, state, hidden, retained=None):
+        body = state["body"]
+        vertices = list(body["vertices"])
+        before = list(body["triangles"])
+        after = ([(i, corners) for i, corners in before if i not in hidden]
+                 if retained is None else list(retained))
+        self.ignored = 0
+        for obj in state["occluders"]:
+            offset = len(vertices)
+            vertices.extend(obj["vertices"])
+            mats = obj["materials"]
+            for i, tri in obj["triangles"]:
+                slot = obj["material_indices"][i]
+                if not (0 <= slot < len(mats) and
+                        mats[slot]["verdict"] == "CONSTANT_OPAQUE_PRINCIPLED"):
+                    self.ignored += 1
+                    continue
+                entry = (CLOTHING, tuple(offset + v for v in tri))
+                before.append(entry)
+                after.append(entry)
+        self.before = _index(vertices, before)
+        self.after = _index(vertices, after)
+        # From any probe in the scene this distance places the eye outside.
+        self.distance = 2 * Vector([max(axis) - min(axis) for axis in zip(*vertices)]).length
+
+    def trace(self, eye, direction):
+        lost, point = _hit(self.before, eye, direction)
+        new, _ = _hit(self.after, eye, direction)
+        return lost, new, point
+
+
+def _spread(items, count):
+    if count >= len(items):
+        return items
+    return [items[j * len(items) // count] for j in range(count)]
+
+
+def windows(objects, limit=WINDOW_LIMIT):
+    """Aim between nearby rim edges, even on separate boundary components."""
+    edges = []
+    for obj in objects:
+        geo = obj.get("opening_geometry", obj)
+        incidence = Counter(tuple(sorted((a, b))) for poly in geo["polygons"]
+                            for a, b in zip(poly, poly[1:] + poly[:1]))
+        for (a, b), n in incidence.items():
+            if n == 1:
+                p, q = Vector(geo["vertices"][a]), Vector(geo["vertices"][b])
+                if p != q:
+                    edges.append(((p+q)*.5, q-p))
+    if len(edges) < 2:
+        return [], False
+    index = KDTree(len(edges))
+    for i, (mid, _) in enumerate(edges):
+        index.insert(mid, i)
+    index.balance()
+    pairs = {}
+    for i, (mid, tangent) in enumerate(edges):
+        for _, j, gap in index.find_n(mid, min(8, len(edges))):
+            if i == j or not gap:
+                continue
+            other, axis = edges[j]
+            length = min(axis.length, tangent.length)
+            if abs(axis.dot(tangent)) < .95 * axis.length * tangent.length:
+                continue
+            if abs((other-mid).dot(tangent)) > .4 * gap * tangent.length:
+                continue
+            pairs[min(i, j), max(i, j)] = (gap/length, (mid+other)*.5, tangent.normalized()*length)
+    ranked = sorted(pairs.values(), key=lambda row: row[0])
+    # Visit multiple openings before spending the budget along a single slit.
+    targets = [mid + t*axis for t in (0, -.36, .36) for _, mid, axis in ranked[:limit]]
+    return targets[:limit], len(targets) > limit
+
+
+def _directions():
+    # A shifted spiral over the full sphere. No hemisphere grid or source witness.
+    for k in range(18):
+        z = 1 - 2*(k+.5)/18
+        r = math.sqrt(1-z*z)
+        a = .371 + k*math.pi*(3-math.sqrt(5))
+        yield Vector((r*math.cos(a), r*math.sin(a), z))
+
+
+def scan(state, hidden, retained=None, limit=RAY_LIMIT):
+    body = state["body"]
+    triangles = [(i, tri) for i, tri in body["triangles"] if i in hidden]
+    stats = dict(triangles=len(triangles), sampled=0, rays=0, changed=0, windows=0,
+                 ignored=0, limited=False, examples={}, behind=set())
+    if not triangles:
+        return stats
+    scene = Comparison(state, hidden, retained)
+    openings, capped = windows(state["occluders"])
+    directions = list(_directions())
+    per = max(1, min(len(openings)+len(directions), limit // len(triangles)))
+    probes = _spread(triangles, limit)
+    stats.update(sampled=len(probes), ignored=scene.ignored, windows=len(openings),
+                 limited=capped or len(probes) < len(triangles) or per < len(openings)+len(directions))
+    for k, (_, tri) in enumerate(probes):
+        a, b, c = (Vector(body["vertices"][i]) for i in tri)
+        point = .23*a + .36*b + .41*c
+        targets = [(p-point).normalized() for p in openings]
+        # Rotate across triangles when the budget is tight.
+        rays = []
+        for i in range(max(len(targets), len(directions))):
+            if i < len(targets):
+                rays.append(targets[(k+i) % len(targets)])
+            if i < len(directions):
+                rays.append(directions[(k+i) % len(directions)])
+        if per == 1 and targets and k % 2:
+            rays[0] = directions[k % len(directions)]
+        for ray in rays[:per]:
+            if not ray.length_squared:
+                stats["limited"] = True
+                continue
+            first, new, hit = scene.trace(point+scene.distance*ray, -ray)
+            stats["rays"] += 1
+            if first not in hidden or first == new:
+                continue
+            stats["changed"] += 1
+            if new >= 0:
+                stats["behind"].add(new)
+            examples = stats["examples"]
+            if first not in examples or (examples[first]["new"] < 0 <= new):
+                examples[first] = dict(face=first, new=new, point=tuple(hit), direction=tuple(ray))
+    return stats
