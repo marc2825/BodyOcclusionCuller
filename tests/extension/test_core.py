@@ -131,11 +131,38 @@ class Contracts(unittest.TestCase):
         self.assertIn('NONMANIFOLD_OCCLUDER', payload)
 
 
+    def test_package_rejects_unreviewed_source_and_replaced_bytes(self):
+        from scripts.extension.package_extension import PACKAGE_FILES, verify_archive
+        from unittest.mock import Mock
+        source = ROOT / "addon/underwhere"
+        archive = Mock()
+        archive.namelist.return_value = [*PACKAGE_FILES, "extra.py"]
+        with self.assertRaises(ValueError):
+            verify_archive(archive, source)
+        archive.namelist.return_value = list(PACKAGE_FILES)
+        archive.read.return_value = b"replaced"
+        with self.assertRaisesRegex(ValueError, "mismatch"):
+            verify_archive(archive, source)
+        archive.read.side_effect = lambda name: (source / name).read_bytes()
+        self.assertEqual(verify_archive(archive, source), len(PACKAGE_FILES))
+
     def test_every_ui_message_has_japanese_text(self):
         import ast
         import re
         from underwhere.core.texts_ja import JA
-        tree = ast.parse((ROOT / "addon/underwhere/ui.py").read_text(encoding="utf-8"))
+        JA = dict(JA)
+        source = ROOT / "addon/underwhere"
+        paths = [source / "ui.py", *sorted(source.glob("*_ui.py"))]
+        tree = ast.Module(body=[node for path in paths for node in
+                                ast.parse(path.read_text(encoding="utf-8")).body], type_ignores=[])
+        # Feature modules import Blender. Read literal translation pairs
+        # statically here, then cover computed message IDs in Blender.
+        for node in tree.body:
+            if (isinstance(node, ast.Assign) and isinstance(node.value, ast.Dict)
+                    and any(getattr(t, "id", None) == "JA" for t in node.targets)):
+                for key, value in zip(node.value.keys, node.value.values):
+                    if isinstance(key, ast.Constant) and isinstance(value, ast.Constant):
+                        JA[key.value] = value.value
         messages = set()
 
         def add(node):
@@ -158,7 +185,7 @@ class Contracts(unittest.TestCase):
                             add(keyword.value)
                         if keyword.arg == "items" and isinstance(keyword.value, ast.List):
                             for item in keyword.value.elts:
-                                for part in item.elts[1:3]:
+                                for part in getattr(item, "elts", [])[1:3]:
                                     add(part)
             if isinstance(node, ast.Assign):
                 targets = {getattr(target, "id", None) for target in node.targets}

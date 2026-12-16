@@ -39,14 +39,14 @@ text = bpy.data.texts.new("START_HERE")
 text.use_fake_user = True
 text.write("""UnderWhere demo / 合成サンプル
 1. Install the Extension ZIP and open Sidebar > UnderWhere.
-2. Body = Demo_Body, occluder = Demo_Armor (Use Selection also works).
-3. Preflight > Analyze > Classification > Update Comparison.
-4. The lower block is covered; the upper block stays exposed. Select faces
-   in Edit Mode; Keep / Hide / Clear.
-5. Return to Object Mode. Create Deleted Copy preserves Expression/UV/weights.
+2. Body = Demo_Body, occluder = Demo_Armor (Use selection also works).
+3. Check inputs only > Analyze. Open Review to inspect the colours.
+4. The lower block is covered. The upper block stays exposed. Select faces
+   in Edit Mode and try Keep or Hide.
+5. Return to Object Mode. Choose Export > Create copy with faces removed.
 6. Export the deleted copy and its Armature, if any, with Apply Modifiers OFF.
-Export Shareable Report omits mesh data. Private full diagnostics contain it.
-Current pose is always inspected. Add integer frames with Current + Selected Frames.
+Export shareable report omits mesh data. Leave Include full diagnostics off.
+Current pose is always inspected. Add integer frames with Current pose and listed frames.
 Intermediate poses remain untested.
 See docs/user/QUICKSTART_JA.md for the full workflow.
 """)
@@ -79,5 +79,7 @@ from underwhere import workflow
 report = workflow.run_sync(bpy.context, settings)
 assert report["counts"] == {"HIDE_CANDIDATE": 6, "KEEP_EXPOSED": 6}, report["counts"]
 assert report["output_plan"]["hidden_polygon_count"] == 6
-workflow.export_report(bpy.context, settings, str(ROOT / "outputs/underwhere/sample_report.json"))
+report_path = ROOT / "outputs/underwhere/sample_report.json"
+report_path.parent.mkdir(parents=True, exist_ok=True)
+workflow.export_report(bpy.context, settings, str(report_path))
 print("SAMPLE_CREATED", out / "underwhere_demo.blend")
