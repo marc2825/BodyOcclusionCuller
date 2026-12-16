@@ -1656,6 +1656,22 @@ class BlenderIntegration(unittest.TestCase):
 
 if __name__ == "__main__":
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(BlenderIntegration)
+    import output_cases
+    suite.addTests(unittest.defaultTestLoader.loadTestsFromModule(output_cases))
+    import preservation_cases
+    suite.addTests(unittest.defaultTestLoader.loadTestsFromModule(preservation_cases))
+    import health_cases
+    suite.addTests(unittest.defaultTestLoader.loadTestsFromModule(health_cases))
+    import region_cases
+    suite.addTests(unittest.defaultTestLoader.loadTestsFromModule(region_cases))
+    import recheck_cases
+    suite.addTests(unittest.defaultTestLoader.loadTestsFromModule(recheck_cases))
+    import method_cases
+    suite.addTests(unittest.defaultTestLoader.loadTestsFromModule(method_cases))
+    import occlusion_cases
+    suite.addTests(unittest.defaultTestLoader.loadTestsFromModule(occlusion_cases))
+    import pose_cases
+    suite.addTests(unittest.defaultTestLoader.loadTestsFromModule(pose_cases))
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     (OUT / "integration_summary.json").write_text(json.dumps({
         "blender": bpy.app.version_string, "tests": result.testsRun,

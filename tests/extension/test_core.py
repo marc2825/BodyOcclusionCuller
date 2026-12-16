@@ -139,6 +139,9 @@ class Contracts(unittest.TestCase):
         messages = set()
 
         def add(node):
+            if isinstance(node, ast.IfExp):
+                add(node.body)
+                add(node.orelse)
             if isinstance(node, ast.Constant) and isinstance(node.value, str) and re.search(r"[a-z]", node.value):
                 messages.add(node.value)
 

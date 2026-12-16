@@ -18,10 +18,10 @@ from bpy.types import Operator, Panel, PropertyGroup, UIList
 from bpy_extras.io_utils import ExportHelper
 from mathutils import Vector
 
-from . import blender_adapter as adapter, overlay, workflow
+from . import blender_adapter as adapter, overlay, workflow, selection
 from .core.contracts import (
     CANDIDATE, KEEP, REVIEW, RESTORE_EXPOSED, RESTORE_UNRESOLVED, UNCERTAIN, UNSAFE,
-    existing_mask_warning,
+    existing_mask_warning, output_feedback,
 )
 from .i18n import CTX, t, tip
 
@@ -57,7 +57,7 @@ REASON_LABELS = {
 # One-line next step for each reason a face is unsure.
 _OPAQUE_HINT = "If it is fully opaque, mark it Opaque and analyze again"
 _LOOK_HINT = "Look at it, and choose Hide if it is covered"
-_FIT_HINT = "Fix the fit or weights; choose Hide only to hide poke-through"
+_FIT_HINT = "Check the fit and weights. Hide may leave faces in the output."
 REASON_HINTS = {
     "ALPHA_OR_TRANSMISSION_UNTRUSTED": _OPAQUE_HINT,
     "UNSUPPORTED_SHADER": _OPAQUE_HINT,
@@ -79,6 +79,10 @@ INFORMATIONAL_REASONS = {"EXPOSURE_WITNESS", "ALL_REQUIRED_FINITE_SAMPLES_OCCLUD
 #: How an error code reads to a person: what happened and how to fix it.
 #: {name} is the object named in the message, {detail} the whole message.
 ERROR_TEXT = {
+    "OUTPUT_PRESERVATION_FAILED": "Could not preserve mesh data ({detail}). No copy was created.",
+    "COPY_OUTDATED": "The output has changed. Create a new copy.",
+    "COPY_UNAVAILABLE": "Some output copies are missing or cannot be selected.",
+    "FACE_SELECTION_UNAVAILABLE": "Some Body faces cannot be selected separately.",
     "OBJECT_MODE_REQUIRED": "Switch to Object Mode first.",
     "BODY_MESH_REQUIRED": "Choose a mesh as the Body.",
     "BODY_PART_REQUIRED": "Remove the empty entries from the Body parts.",
@@ -369,7 +373,11 @@ STEPS = [
 ]
 
 
+from . import poses_ui
+
+
 class UNDERWHERE_Settings(PropertyGroup):
+    poses: PointerProperty(type=poses_ui.PoseSettings)
     body: PointerProperty(name="Body", type=bpy.types.Object, poll=mesh_poll, update=input_changed,
                           description="The avatar's body mesh. It is never changed",
                           translation_context=CTX)
@@ -419,6 +427,10 @@ class UNDERWHERE_Settings(PropertyGroup):
     progress: FloatProperty(min=0.0, max=1.0, subtype='FACTOR', options={'SKIP_SAVE'})
     cancel_requested: BoolProperty(options={'SKIP_SAVE'})
     ui_step: EnumProperty(name="Step", items=STEPS, default='SETUP', translation_context=CTX)
+    region_index: IntProperty(name="Region", min=1, default=1, options={'SKIP_SAVE'}, translation_context=CTX)
+    extended_recheck: BoolProperty(name="More rays (slower)", default=False,
+                                   translation_context=CTX, options={'SKIP_SAVE'})
+    example_index: IntProperty(name="Example", min=1, default=1, options={'SKIP_SAVE'}, translation_context=CTX)
     face_index: IntProperty(name="Face", min=0, translation_context=CTX)
     selection_target: EnumProperty(name="Select on", translation_context=CTX, items=[
         ('COMPARISON', "Comparison", "Select on the coloured copy beside the Body"),
@@ -442,7 +454,7 @@ class UNDERWHERE_Settings(PropertyGroup):
         ('REVIEW', "Unsure", "Show unsure faces"),
         ('UNSAFE_EXISTING_MASK', "Mask hides visible", "Show visible faces that the existing mask hides"),
         ('UNCERTAIN_EXISTING_MASK', "Mask hides unsure", "Show unsure faces that the existing mask hides"),
-        ('MANUAL_HIDE', "Hidden by you", "Show faces you chose to hide"),
+        ('MANUAL_HIDE', "Marked to hide", "Show faces you chose to hide"),
         ('MANUAL_KEEP', "Kept by you", "Show faces you chose to keep"),
     ], default={'HIDE_CANDIDATE', 'KEEP_EXPOSED', 'REVIEW', 'UNSAFE_EXISTING_MASK',
                 'UNCERTAIN_EXISTING_MASK', 'MANUAL_HIDE', 'MANUAL_KEEP'},
@@ -741,7 +753,7 @@ class UNDERWHERE_OT_preview(SafeOperator, Operator):
 class UNDERWHERE_OT_face(SafeOperator, Operator):
     bl_idname = "underwhere.face"
     bl_label = "Inspect face"
-    bl_description = "Select a face on the Body, go to the next unsure face, or look along the ray that saw it"
+    bl_description = "Select a Body face, find the next unsure face, or align the view with a recorded ray"
     bl_options = {'REGISTER', 'UNDO'}
     action: EnumProperty(translation_context=CTX, items=[('SELECT', "Select", ""), ('NEXT', "Next", ""),
                                                          ('VIEW', "View ray", "")])
@@ -891,12 +903,13 @@ class UNDERWHERE_OT_finish_selection(Operator):
 class UNDERWHERE_OT_select_group(SafeOperator, Operator):
     bl_idname = "underwhere.select_group"
     bl_label = "Select faces at once"
-    bl_description = "Select every matching face on the Body, then choose Keep or Hide for all of them"
+    bl_description = "Select matching faces on the Body"
     bl_options = {'REGISTER', 'UNDO'}
     group: EnumProperty(translation_context=CTX, items=[
         ('REVIEW', "All unsure", "Every face that could not be decided"),
         ('EXISTING', "Mask issues", "Faces the existing mask hides although they are visible or unsure"),
         ('REASON', "By reason", "Unsure or mask-issue faces with one reason"),
+        ('UNREALIZED_HIDE', "Select remaining Hide faces", "Select faces marked to hide that remain on the Body"),
     ])
     reason: StringProperty()
 
@@ -904,6 +917,16 @@ class UNDERWHERE_OT_select_group(SafeOperator, Operator):
         try:
             self.available(context)
             s = context.scene.underwhere
+            if self.group == 'UNREALIZED_HIDE':
+                with selection.restore_on_error(context, adapter.body_objects(s)) as save_faces:
+                    report = workflow.fresh_report(context, s, verify=True)
+                    indices = output_feedback(report)["manual_unrealized_faces"]
+                    selection.validate_faces(context, body_layout(s), indices)
+                    save_faces()
+                    select_body_faces(context, s, indices)
+                    self.report({'INFO'}, t("Selected {count} face on the Body." if len(indices) == 1 else
+                                            "Selected {count} faces on the Body.", count=f"{len(indices):,}"))
+                return {'FINISHED'}
             report = workflow.fresh_report(context, s, verify=False)
             if self.group == 'REVIEW':
                 indices = [f["face"] for f in report["faces"] if f["verdict"] == REVIEW]
@@ -938,15 +961,15 @@ class UNDERWHERE_OT_override(SafeOperator, Operator):
     def invoke(self, context, event):
         if self.action == 'HIDE':
             return context.window_manager.invoke_confirm(
-                self, event, title=t("Hide these faces?"),
-                message=t("Hide can cover a face that was seen or unsure. Ctrl+Z undoes it."))
+                self, event, title=t("Mark these faces to hide?"),
+                message=t("This can hide visible or unsure faces. Shared vertices may keep some faces. Ctrl+Z undoes the choice."))
         return self.execute(context)
 
     @classmethod
     def description(cls, context, properties):
         return tip({
             'KEEP': "Always keep the selected faces in the output",
-            'HIDE': "Hide the selected faces in the output. Asks first; Ctrl+Z undoes it",
+            'HIDE': "Mark the selected faces to hide. Check the output for faces that remain.",
             'RESET': "Remove your choice from the selected faces and use the automatic verdict",
         }.get(properties.action, cls.bl_description))
 
@@ -994,14 +1017,22 @@ class UNDERWHERE_OT_override(SafeOperator, Operator):
                     report["overrides"][str(index)] = self.action
             report["output_verification"] = adapter.measure_plan(context, s, report)
             workflow.save_report(s, report)
-            if s.preview_mode != 'OFF' and (editing_preview or comparison_shown(context.scene)):
-                redrawn = draw_comparison(context, s, workflow.read_report(s))
-            else:
-                adapter.clear_preview(context.scene)
+            stored = workflow.read_report(s)
             message = t("{action}: {count}", action=t(ACTION_CAPTIONS[self.action]), count=len(indices))
+            if self.action == 'HIDE':
+                message = t("You marked {count} face to hide." if len(indices) == 1 else
+                            "You marked {count} faces to hide.", count=f"{len(indices):,}")
+            try:
+                if s.preview_mode != 'OFF' and (editing_preview or comparison_shown(context.scene)):
+                    redrawn = draw_comparison(context, s, stored)
+                else:
+                    adapter.clear_preview(context.scene)
+            except Exception as exc:
+                self.report({'WARNING'}, describe_message(str(exc)))
             if editing_preview and redrawn:
                 message += " " + t("Select more, or press Done.")
-            self.report({'INFO'}, message)
+            missed = missed_message(output_feedback(stored))
+            self.report({'WARNING'} if missed else {'INFO'}, (message + " " + missed).strip())
             return {'FINISHED'}
         except Exception as exc:
             return self.fail(context, exc)
@@ -1054,7 +1085,7 @@ class UNDERWHERE_OT_clear_choices(SafeOperator, Operator):
 class UNDERWHERE_OT_apply(SafeOperator, Operator):
     bl_idname = "underwhere.apply"
     bl_label = "Create output copy"
-    bl_description = "Create a copy of the Body that hides the hideable faces. The original is not changed"
+    bl_description = "Create a Body copy using the current output plan. The original stays unchanged"
     bl_options = {'REGISTER', 'UNDO'}
     deleted: BoolProperty(name="Remove the faces", default=False, translation_context=CTX,
                          description="Delete the faces on the copy instead of masking them, keeping shape keys, "
@@ -1079,13 +1110,12 @@ class UNDERWHERE_OT_apply(SafeOperator, Operator):
                      translate=False)
         layout.label(text=t("Inspected frames: {frames}", frames=workflow.state_caption(report)[:60]),
                      translate=False)
-        layout.prop(self, 'deleted')
-        if plan["manual_risk_faces"]:
-            layout.label(text=t("Faces you hid that were judged visible or unsure: {count}",
-                                count=len(plan['manual_risk_faces'])), icon='ERROR', translate=False)
-        if plan.get("retained_uncertain_faces"):
-            layout.label(text=t("Unsure faces still hidden by the existing mask: {count}",
-                                count=len(plan['retained_uncertain_faces'])), icon='ERROR', translate=False)
+        if output_ui.direct(report):
+            draw_warning(layout, t(output_ui.DIRECT))
+        else:
+            layout.prop(self, 'deleted')
+        for item in output_warnings(report, output_feedback(report)):
+            draw_warning(layout, item["text"])
 
     def execute(self, context):
         key = workflow.scene_key(context.scene)
@@ -1112,23 +1142,24 @@ class UNDERWHERE_OT_apply(SafeOperator, Operator):
 class UNDERWHERE_OT_select_output(SafeOperator, Operator):
     bl_idname = "underwhere.select_output"
     bl_label = "Select the copy"
-    bl_description = "Select the copies made by the last output, ready to export"
+    bl_description = "Select the last set of copies if its output plan still matches"
     bl_options = {'REGISTER', 'UNDO'}
 
     def execute(self, context):
         try:
-            outputs = workflow.read_report(context.scene.underwhere)["outputs"]
-            names = (outputs[-1].get("objects") or [outputs[-1]["object"]]) if outputs else []
-            objects = [bpy.data.objects[name] for name in names if name in bpy.data.objects]
-            if not objects:
-                raise adapter.InputError("The copy no longer exists.")
-            if context.mode != 'OBJECT':
-                bpy.ops.object.mode_set(mode='OBJECT')
-            for obj in context.selected_objects:
-                obj.select_set(False)
-            for obj in objects:
-                obj.select_set(True)
-            context.view_layer.objects.active = objects[0]
+            self.available(context)
+            s = context.scene.underwhere
+            with selection.restore_on_error(context, adapter.body_objects(s)):
+                objects = selection.output_objects(context, workflow.fresh_report(context, s, verify=True))
+                if context.mode != 'OBJECT':
+                    bpy.ops.object.mode_set(mode='OBJECT')
+                for obj in context.selected_objects:
+                    obj.select_set(False)
+                for obj in objects:
+                    obj.select_set(True)
+                    if not obj.select_get():
+                        raise adapter.InputError("COPY_UNAVAILABLE")
+                context.view_layer.objects.active = objects[0]
             return {'FINISHED'}
         except Exception as exc:
             return self.fail(context, exc)
@@ -1140,14 +1171,17 @@ class UNDERWHERE_OT_export(SafeOperator, Operator, ExportHelper):
     bl_description = "Save a summary without mesh coordinates, connectivity, object or material names, or personal paths"
     filename_ext = ".json"
     filter_glob: StringProperty(default="*.json", options={'HIDDEN'})
-    private: BoolProperty(name="Include full diagnostics (contains mesh data)", default=False,
+    aggregates: BoolProperty(name="Add review counts (summary 1.8)", default=False,
+                             translation_context=CTX, options={'SKIP_SAVE'})
+    private: BoolProperty(name="Include full diagnostics (contains mesh data)", default=False, options={'SKIP_SAVE'},
                           translation_context=CTX,
                           description="Includes purchased mesh geometry and names; never attach it to a public issue")
 
     def execute(self, context):
         try:
             self.available(context)
-            workflow.export_report(context, context.scene.underwhere, self.filepath, private=self.private)
+            workflow.export_report(context, context.scene.underwhere, self.filepath,
+                                   private=self.private, aggregates=self.aggregates)
             return {'FINISHED'}
         except Exception as exc:
             return self.fail(context, exc)
@@ -1175,6 +1209,9 @@ class UNDERWHERE_OT_repair_policy(SafeOperator, Operator):
             report["repair_policy"] = self.policy
             report["output_verification"] = adapter.measure_plan(context, s, report)
             workflow.save_report(s, report)
+            missed = missed_message(output_feedback(workflow.read_report(s)))
+            if missed:
+                self.report({'WARNING'}, missed)
             adapter.clear_preview(context.scene)
             return {'FINISHED'}
         except Exception as exc:
@@ -1257,7 +1294,7 @@ CLASSIFY_LEGEND = [
     ("Unsure", 'COLLECTION_COLOR_03', 'REVIEW'),
     ("Mask hides visible", 'COLLECTION_COLOR_01', 'UNSAFE_EXISTING_MASK'),
     ("Mask hides unsure", 'COLLECTION_COLOR_06', 'UNCERTAIN_EXISTING_MASK'),
-    ("Hidden by you", 'COLLECTION_COLOR_07', 'MANUAL_HIDE'),
+    ("Marked to hide", 'COLLECTION_COLOR_07', 'MANUAL_HIDE'),
     ("Kept by you", 'OUTLINER_COLLECTION', 'MANUAL_KEEP'),
 ]
 AUDIT_ONLY = {'UNSAFE_EXISTING_MASK', 'UNCERTAIN_EXISTING_MASK'}
@@ -1398,7 +1435,41 @@ def draw_status(layout, context, settings, report):
         column.label(text=line, icon=STATUS_ICONS[kind] if number == 0 else 'BLANK1', translate=False)
 
 
-def next_steps(report):
+def missed_message(feedback):
+    count = len(feedback["manual_unrealized_faces"])
+    if not count:
+        return ""
+    return t("{count} face marked to hide remains in the output because it shares vertices." if count == 1 else
+             "{count} faces marked to hide remain in the output because they share vertices.", count=f"{count:,}")
+
+
+def output_warnings(report, feedback):
+    checks = report.get("fixed_pose_checks")
+    if checks and checks["key"][:2] == (report["run_id"], report["output_verification"]["plan_digest"]):
+        if any(row["visible"] or row["unsure"] for row in checks["rows"]):
+            yield {"text": t("Inspect the last fixed pose checks for possible exposure or unsure faces."), "actions": []}
+    if report.get("recheck", {}).get("lost"):
+        yield {"text": t("The last recheck found missing visible faces. Inspect them in Review."), "actions": []}
+    missed = missed_message(feedback)
+    if missed:
+        yield {"text": missed, "actions": [("select_unrealized",)]}
+    count = feedback["realized_manual_risk_count"]
+    if count:
+        yield {"text": t("Your choices hide {count} visible or unsure face. Check the output." if count == 1 else
+                         "Your choices hide {count} visible or unsure faces. Check the output.", count=f"{count:,}"),
+               "actions": []}
+    retained = len(report["output_plan"].get("retained_uncertain_faces", []))
+    if retained:
+        yield {"text": t("Unsure faces still hidden by the existing mask: {count}", count=f"{retained:,}"),
+               "actions": []}
+
+
+def draw_warning(layout, message):
+    for number, line in enumerate(wrap(message)):
+        layout.label(text=line, icon='ERROR' if number == 0 else 'BLANK1', translate=False)
+
+
+def next_steps(report, feedback=None):
     """What still needs a person, most important first.
 
     Each item: level ('attention', 'decide', 'done', 'info'), text, and actions
@@ -1417,12 +1488,8 @@ def next_steps(report):
         reasons = ", ".join(reason_label(code) for code in issue["reason_codes"])
         attention.append({"text": t("{object}: {reasons}. Faces it covers stay unsure.",
                                     object=issue["object"], reasons=reasons), "actions": []})
-    if plan["manual_risk_faces"]:
-        attention.append({"text": t("Faces you hid that were judged visible or unsure: {count}. Check them before you export.", count=len(plan["manual_risk_faces"])),
-                          "actions": []})
-    if plan.get("retained_uncertain_faces"):
-        attention.append({"text": t("Unsure faces still hidden by the existing mask: {count}",
-                                    count=len(plan["retained_uncertain_faces"])), "actions": []})
+    feedback = feedback or output_feedback(report)
+    attention.extend(output_warnings(report, feedback))
     for name, count in material_blockers(report)[:3]:
         if name:
             text = t("{material} is not confirmed opaque. Unsure faces because of it: {count}",
@@ -1439,9 +1506,11 @@ def next_steps(report):
     factor = report["input"]["settings"].get("scale_normalization", 1.0)
     if factor != 1.0:
         info.append({"text": size_caption(report["input"].get("body_size_metres") or 0.0, factor), "actions": []})
-    if plan.get("kept_at_shared_vertices"):
-        info.append({"text": t("Hideable faces kept because they share vertices with visible faces: {count}. No action is needed.", count=f"{len(plan['kept_at_shared_vertices']):,}"),
-                     "actions": []})
+    remaining = feedback["auto_unrealized_count"]
+    if remaining:
+        info.append({"text": t("Shared vertices keep {count} face from the automatic hide list." if remaining == 1 else
+                               "Shared vertices keep {count} faces from the automatic hide list.",
+                               count=f"{remaining:,}"), "actions": []})
     assumed = report.get("assumptions", {}).get("dependent_candidate_faces", 0)
     if assumed:
         info.append({"text": t("Hideable faces that rely on your Opaque setting: {count}", count=f"{assumed:,}"),
@@ -1480,6 +1549,9 @@ def draw_next_step(layout, item):
             op.tool = 'BOX'
             row.operator("underwhere.select_group", text=t("Select all on the Body"),
                          icon='RESTRICT_SELECT_OFF', translate=False).group = 'REVIEW'
+        elif action[0] == "select_unrealized":
+            row.operator("underwhere.select_group", text=t("Select remaining Hide faces"),
+                         icon='RESTRICT_SELECT_OFF', translate=False).group = 'UNREALIZED_HIDE'
         elif action[0] == "export":
             row.operator("underwhere.go_step", text=t("Go to Export"), icon='FORWARD',
                          translate=False).step = 'EXPORT'
@@ -1687,6 +1759,7 @@ class UNDERWHERE_PT_results(ResultPanel, Panel):
             box.label(text=t("Shown again: {restored}. Newly hidden: {added}.",
                              restored=len(plan['restored_existing_faces']), added=len(plan['newly_hidden_faces'])),
                       translate=False)
+        output_ui.draw(layout, context, report)
         layout.label(text=t("Next steps"), translate=False)
         for item in next_steps(report):
             draw_next_step(layout, item)
@@ -1862,17 +1935,21 @@ class UNDERWHERE_PT_output(SubPanel, Panel):
         hidden, _, share = removal_share(report)
         layout.label(text=t("Faces the output hides: {count} ({percent}%)", count=f"{hidden:,}",
                             percent=round(share * 100)), icon='MOD_MASK', translate=False)
-        if any(item["level"] == 'attention' for item in next_steps(report)):
+        feedback = output_feedback(report)
+        if any(item["level"] == 'attention' for item in next_steps(report, feedback)):
             box = layout.box()
-            column = box.column(align=True)
-            for number, line in enumerate(wrap(t("Some points still need attention. See Review."))):
-                column.label(text=line, icon='ERROR' if number == 0 else 'BLANK1', translate=False)
+            for item in output_warnings(report, feedback):
+                draw_warning(box.column(align=True), item["text"])
+            draw_warning(box.column(align=True), t("Some points still need attention. See Review."))
             box.operator("underwhere.go_step", text=t("Go to Review"), icon='BACK', translate=False).step = 'REVIEW'
+        output_ui.draw(layout, context, report)
         for caption, icon, deleted, explanation in [
                 ("Create masked copy", 'MOD_MASK', False,
                  "Hides the faces with a Mask modifier. Easy to undo."),
                 ("Create copy with faces removed", 'MESH_DATA', True,
                  "Deletes the faces but keeps shape keys, UVs and weights. Use this for FBX (VRChat).")]:
+            if not deleted and output_ui.direct(report):
+                continue
             box = layout.box()
             row = box.row()
             row.scale_y = 1.3
@@ -1882,15 +1959,26 @@ class UNDERWHERE_PT_output(SubPanel, Panel):
                 column.label(text=line, translate=False)
         outputs = report.get("outputs", [])
         if outputs:
-            names = ", ".join(outputs[-1].get("objects") or [outputs[-1]["object"]])
             box = layout.box()
-            box.label(text=t("Created: {names}", names=names), icon='CHECKMARK', translate=False)
-            box.operator("underwhere.select_output", text=t("Select the copy"), icon='RESTRICT_SELECT_OFF',
-                         translate=False)
-            column = box.column(align=True)
-            for line in wrap(t("For FBX, select the copy and its Armature, then export with Selected Objects "
-                               "on and Apply Modifiers off.")):
-                column.label(text=line, translate=False)
+            try:
+                objects = selection.output_objects(context, report)
+            except adapter.InputError as exc:
+                draw_warning(box, describe_message(str(exc)))
+            else:
+                names = ", ".join(obj.name for obj in objects)
+                box.label(text=t("Created: {names}", names=names), icon='CHECKMARK', translate=False)
+                box.operator("underwhere.select_output", text=t("Select the copy"), icon='RESTRICT_SELECT_OFF',
+                             translate=False)
+                column = box.column(align=True)
+                if context.mode == 'OBJECT':
+                    box.operator("underwhere.recheck", text=t("Recheck latest copy"), translate=False).actual = True
+                if outputs[-1]["kind"] in {"DELETED_COPY", "FACE_COPY"}:
+                    advice = t("For FBX, select the copy and its Armature, then export with Selected Objects "
+                               "on and Apply Modifiers off.")
+                else:
+                    advice = t("For FBX, create a copy with faces removed.")
+                for line in wrap(advice):
+                    column.label(text=line, translate=False)
         layout.separator()
         layout.operator("underwhere.export", text=t("Export shareable report"), icon='EXPORT', translate=False)
         layout.label(text=t("The original Body is never changed."), icon='INFO', translate=False)
@@ -2070,7 +2158,58 @@ def freshness_timer():
     return 0.75
 
 
+class UNDERWHERE_PT_health(ResultPanel, Panel):
+    bl_label = "Mesh health"
+    bl_idname = "UNDERWHERE_PT_health"
+    bl_options = {'DEFAULT_CLOSED'}
+
+    def draw(self, context):
+        health_ui.draw(stale_guard(self.layout, context.scene.underwhere), context, current_report(context))
+
+
+class UNDERWHERE_PT_regions(ResultPanel, Panel):
+    bl_label = "Problem regions"
+    bl_idname = "UNDERWHERE_PT_regions"
+    bl_options = {'DEFAULT_CLOSED'}
+
+    def draw(self, context):
+        regions_ui.draw(self.layout, context, current_report(context))
+
+
+class UNDERWHERE_PT_recheck(ResultPanel, Panel):
+    bl_label = "Independent recheck"
+    bl_idname = "UNDERWHERE_PT_recheck"
+    bl_options = {'DEFAULT_CLOSED'}
+
+    def draw(self, context):
+        recheck_ui.draw(self.layout, context, current_report(context))
+
+
+class UNDERWHERE_PT_occlusion(ResultPanel, Panel):
+    bl_label = "Self-occlusion experiment"
+    bl_idname = "UNDERWHERE_PT_occlusion"
+    bl_options = {'DEFAULT_CLOSED'}
+
+    def draw(self, context):
+        occlusion_ui.draw(stale_guard(self.layout, context.scene.underwhere), context, current_report(context))
+
+
+class UNDERWHERE_PT_test_poses(ResultPanel, Panel):
+    bl_label = "Fixed pose checks"
+    bl_idname = "UNDERWHERE_PT_test_poses"
+    bl_options = {'DEFAULT_CLOSED'}
+
+    def draw(self, context):
+        poses_ui.draw(stale_guard(self.layout, context.scene.underwhere), context, current_report(context))
+
+
+# Optional tools reuse the editor's selection and error handling.
+from . import health_ui, occlusion_ui, output_ui, recheck_ui, regions_ui
+
+FEATURES = (health_ui, poses_ui, occlusion_ui, output_ui, recheck_ui, regions_ui)
 CLASSES = (
+    *(cls for module in FEATURES for cls in module.CLASSES),
+
     UNDERWHERE_Issue, UNDERWHERE_Occluder, UNDERWHERE_Settings, UNDERWHERE_OT_setup, UNDERWHERE_OT_occluder,
     UNDERWHERE_OT_body_part,
     UNDERWHERE_OT_preflight, UNDERWHERE_OT_analyze, UNDERWHERE_OT_cancel,
@@ -2082,7 +2221,8 @@ CLASSES = (
     UNDERWHERE_UL_occluders, UNDERWHERE_UL_issues,
     UNDERWHERE_PT_main, UNDERWHERE_PT_inputs, UNDERWHERE_PT_inspection, UNDERWHERE_PT_options,
     UNDERWHERE_PT_materials, UNDERWHERE_PT_advanced, UNDERWHERE_PT_results, UNDERWHERE_PT_review,
-    UNDERWHERE_PT_reasons, UNDERWHERE_PT_faces, UNDERWHERE_PT_output,
+    UNDERWHERE_PT_reasons, UNDERWHERE_PT_faces, UNDERWHERE_PT_health, UNDERWHERE_PT_regions,
+    UNDERWHERE_PT_recheck, UNDERWHERE_PT_occlusion, UNDERWHERE_PT_test_poses, UNDERWHERE_PT_output,
 )
 
 HANDLERS = [(bpy.app.handlers.load_pre, stop_jobs), (bpy.app.handlers.load_post, on_load),

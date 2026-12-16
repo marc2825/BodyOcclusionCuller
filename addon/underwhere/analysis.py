@@ -1,5 +1,5 @@
 """Incremental finite-sample analysis on immutable geometry snapshots."""
-from collections import Counter
+from collections import Counter, defaultdict
 import math
 import time
 import uuid
@@ -48,8 +48,10 @@ def opening_targets(objects, limit=64):
                 adjacency.setdefault(a, set()).add(b)
                 adjacency.setdefault(b, set()).add(a)
         unseen = set(adjacency)
-        while unseen:
-            stack = [min(unseen)]
+        for seed in sorted(unseen):
+            if seed not in unseen:
+                continue
+            stack = [seed]
             component = set()
             while stack:
                 vertex = stack.pop()
@@ -99,7 +101,9 @@ def analyze_steps(state, fingerprint):
     body_tree = BVHTree.FromPolygons(body["vertices"], [t[1] for t in body["triangles"]],
                                      all_triangles=True)
     # Overlap is only used as a conservative refusal, never a hide certificate.
-    intersections = {body["triangles"][a][0] for a, _ in body_tree.overlap(blocker)}
+    intersections = defaultdict(set)
+    for a, b in body_tree.overlap(blocker):
+        intersections[body["triangles"][a][0]].add((metadata[b]["object"], metadata[b]["slot"]))
     built = time.perf_counter()
     cover = hemisphere_cover(math.radians(settings["epsilon_degrees"]), max_level=4)
     if cover.realized_max_edge > math.radians(settings["epsilon_degrees"]) + 1e-12:
@@ -114,6 +118,7 @@ def analyze_steps(state, fingerprint):
     existing = set(state["existing_mask"]["hidden_faces"])
     for face_index, face_triangles in enumerate(by_face):
         labels, reasons = [], set()
+        sources = set()
         witness = None
         face_rays = 0
         assumed_materials = set()
@@ -122,6 +127,7 @@ def analyze_steps(state, fingerprint):
         if face_index in intersections:
             labels.append(REVIEW)
             reasons.add("SURFACE_INTERSECTION")
+            sources.update(intersections[face_index])
         else:
             for tri in face_triangles:
                 points = [body["vertices"][i] for i in tri]
@@ -143,6 +149,7 @@ def analyze_steps(state, fingerprint):
                     _, _, near_index, distance = blocker.find_nearest(origin)
                     if near_index is not None and distance <= tolerance:
                         triangle_labels.append(REVIEW)
+                        sources.add((metadata[near_index]["object"], metadata[near_index]["slot"]))
                         reasons.add("CONTACT_OR_DEPTH_TIE")
                         continue
                     probe_labels = []
@@ -163,10 +170,12 @@ def analyze_steps(state, fingerprint):
                         meta = metadata[index]
                         if distance <= tolerance:
                             probe_labels.append(REVIEW)
+                            sources.add((meta["object"], meta["slot"]))
                             reasons.add("CONTACT_OR_DEPTH_TIE")
                         elif meta["object"] in ambiguous_objects or meta["material_verdict"] not in (
                                 "CONSTANT_OPAQUE_PRINCIPLED", "USER_ASSUMED_OPAQUE"):
                             probe_labels.append(REVIEW)
+                            sources.add((meta["object"], meta["slot"]))
                             reasons.add("OCCLUDER_TOPOLOGY_AMBIGUITY" if meta["object"] in ambiguous_objects
                                         else meta["material_verdict"])
                             reasons.update(ambiguity_reasons.get(meta["object"], []))
@@ -199,6 +208,7 @@ def analyze_steps(state, fingerprint):
             "face": face_index, "verdict": label,
             "finding": finding(label, face_index in existing),
             "reason_codes": sorted(reasons), "evidence_type": "FINITE_SAMPLED",
+            "region_sources": sorted(sources),
             "witness": witness, "area": area, "triangles": len(face_triangles),
             "rays": face_rays, "realized_probe_radius": face_radius,
             "realized_max_leaf_edge": face_edge,

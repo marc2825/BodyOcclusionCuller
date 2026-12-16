@@ -1,5 +1,28 @@
 # 変更履歴
 
+## 1.8.0
+
+1.2.0 以降の改善をまとめたプレリリースです。Blender の **プリファレンス → エクステンションを入手 → ディスクからインストール** で `underwhere-1.8.0.zip` を選んでください。`underwhere_demo.blend` は操作を試せるサンプルです。
+
+### 主な変更
+
+- 大規模メッシュの出力計画と複数フレームのマスク検査を高速化しました。頂点の共有で残った「隠す」指定を選択でき、古い出力コピーには警告が出ます。
+- 削除コピーのカスタム法線を元のコーナーに対応させ、UV、シェイプキー、ウェイトなどの保持を照合します。
+- 「メッシュの健全性」で開口や交差などを調べ、「問題領域」で同じ原因の隣接面をまとめて選択・指定できます。
+- 新規出力では「頂点単位」と「面単位」の削減量を比較できます。既定の頂点方式を維持しました。面単位は指定した面をすべて削除したコピーを作ります。
+- 「独立再検査」で出力予定や最新のコピーを別の光線で調べ、消失した面や新たに見える面へ移動できます。光線を増やす設定と中断に対応しています。
+- 対応するリグでは、複製上で固定10姿勢を標準・強めの2段階で検査できます。自己遮蔽は試行表示に限定しました。どちらも出力は自動変更しません。
+
+**書き出し前に**　細い隙間や未検査の姿勢では見える肌が消えることがあります。特に面単位を選んだ場合は「最新のコピーを再検査」を実行し、実際のポーズと視点でも確認してください。有限本の光線では安全を保証できません。
+
+[操作ガイド](https://github.com/marc2825/BodyOcclusionCuller/blob/v1.8.0/docs/user/QUICKSTART_JA.md) · [固定ポーズの対応条件](https://github.com/marc2825/BodyOcclusionCuller/blob/v1.8.0/docs/user/POSES.md)
+
+### English
+
+Install `underwhere-1.8.0.zip` with **Install from Disk**. This prerelease combines the changes since 1.2.0. It speeds up output planning, checks data on deleted copies, groups problem faces, and provides an independent recheck of planned and completed output. The default vertex method remains available alongside optional direct face removal. Fixed poses and self-occlusion previews are experimental and leave output decisions unchanged.
+
+**Before export**, recheck the latest copy and inspect actual poses. Narrow gaps can reveal missing skin, especially with direct face removal. [User guide](https://github.com/marc2825/BodyOcclusionCuller/blob/v1.8.0/docs/user/OVERVIEW_EN.md)
+
 ## 1.2.0 — 2026/11/24
 
 画面を作り直しました。

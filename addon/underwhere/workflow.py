@@ -8,11 +8,11 @@ import uuid
 
 import bpy
 
-from . import blender_adapter as adapter
+from . import blender_adapter as adapter, regions
 from .analysis import analyze_steps
-from .core.contracts import output_plan
+from .core.contracts import output_plan, removal_counts
 from .core.contracts import aggregate, finding, CANDIDATE, KEEP, REVIEW
-from .core.reports import shared_report
+from .core.reports import review_summary, shared_report
 
 LIVE_RUNS = set()
 BUSY = set()
@@ -88,6 +88,11 @@ def restore_choices(settings, report):
     return len(report["overrides"])
 
 
+def inspection_key(report):
+    return adapter.digest([report["run_id"], report["output_verification"]["plan_digest"],
+                           report["overrides"], len(report["outputs"])])
+
+
 def save_report(settings, report):
     # Undo stores only a tiny immutable revision reference. Geometry/evidence
     # stays in bounded session memory; revisions share those immutable arrays.
@@ -95,6 +100,12 @@ def save_report(settings, report):
     stored["overrides"] = report.get("overrides", {}).copy()
     stored["outputs"] = list(report.get("outputs", []))
     stored["output_plan"] = output_plan(stored)
+    stored["regions"] = regions.build(stored)
+    if stored["input"]["mode"] == "GENERATE":
+        stored["removal_counts"] = removal_counts(stored)
+    for inspection in ("recheck", "experiment"):
+        if inspection in stored and stored[inspection]["key"] != inspection_key(stored):
+            del stored[inspection]
     token = uuid.uuid4().hex
     cache_report(token, stored)
     settings.result_json = json.dumps({"schema": REFERENCE_SCHEMA, "token": token}, separators=(",", ":"))
@@ -134,7 +145,10 @@ def fresh_report(context, settings, *, verify=True):
     try:
         with object_mode(context, settings):
             _, fingerprint = adapter.snapshot(context, settings)
-            validate_states(context, settings, report)
+            # frame_set can reset unkeyed animation edits. Reject a changed
+            # current input before touching the timeline.
+            if fingerprint == report["fingerprint"]:
+                validate_states(context, settings, report)
     except Exception:
         settings.status = "STALE: input is no longer supported"
         raise
@@ -184,10 +198,12 @@ def selected_frames(settings):
 def validate_states(context, settings, report):
     """Future sampled-frame animation edits may leave the current pose unchanged."""
     states = [state for state in report.get('sampled_states', []) if 'fingerprint' in state]
-    if not states:
-        return
     scene = context.scene
     original = scene.frame_current, scene.frame_subframe
+    # Callers already compared the current snapshot.
+    states = [s for s in states if (s['frame'], s['subframe']) != original]
+    if not states:
+        return
     try:
         for state in states:
             scene.frame_set(state['frame'], subframe=state['subframe'])
@@ -209,8 +225,10 @@ def state_caption(report):
 def analyze_states(context, settings, base, fingerprint, states):
     scene = context.scene
     original = scene.frame_current, scene.frame_subframe
+    existing_hidden = set(base["existing_mask"]["hidden_faces"])
     merged = None
     sampled = []
+    evidence = {}
     for number, (frame, subframe) in enumerate(states):
         if number == 0:
             state, state_fingerprint = base, fingerprint
@@ -235,6 +253,7 @@ def analyze_states(context, settings, base, fingerprint, states):
                        "progress": (number + step['progress']) / len(states)}
         finally:
             iterator.close()
+        regions.capture_state(evidence, result, number)
         for issue in result['occluder_issues']:
             issue['frame'] = frame
         sampled.append({"frame": frame, "subframe": subframe, "counts": result["counts"],
@@ -255,7 +274,7 @@ def analyze_states(context, settings, base, fingerprint, states):
                 if other["verdict"] == label and face["verdict"] != label:
                     face["witness"] = other["witness"]
                 face["verdict"] = label
-                face["finding"] = finding(label, face["face"] in base["existing_mask"]["hidden_faces"])
+                face["finding"] = finding(label, face["face"] in existing_hidden)
                 face["reason_codes"] = sorted(set(face["reason_codes"] + other["reason_codes"]))
                 face["user_assumed_materials"] = sorted(set(face["user_assumed_materials"] + other["user_assumed_materials"]))
                 for field in ("realized_probe_radius", "realized_max_leaf_edge"):
@@ -267,6 +286,7 @@ def analyze_states(context, settings, base, fingerprint, states):
             merged["assumptions"]["opaque_materials"] = sorted(set(
                 merged["assumptions"]["opaque_materials"] + result["assumptions"]["opaque_materials"]))
     merged["sampled_states"] = sampled
+    merged["region_evidence"] = evidence
     merged['area_reference_state'] = {'frame': base['frame'], 'subframe': base['subframe']}
     merged['input']['frame'] = base['frame']
     merged['input']['subframe'] = base['subframe']
@@ -314,6 +334,11 @@ def finish(context, settings, report, snapshot_seconds):
     validate_states(context, settings, report)
     report["timings_seconds"]["snapshot"] = snapshot_seconds
     report["environment"]["platform"] = __import__("platform").platform()
+    report["wire_vertices"] = sorted({
+        part["vertex_offset"] + v
+        for part, obj in zip(adapter.body_parts(report), adapter.body_objects(settings))
+        for edge in obj.data.edges if edge.is_loose for v in edge.vertices
+    })
     report["topology_digest"] = topology_digest(report)
     report["carried_choices"] = restore_choices(settings, report)
     report["output_plan"] = output_plan(report)
@@ -344,7 +369,7 @@ def run_sync(context, settings):
         BUSY.discard(scene_key(context.scene))
 
 
-def export_report(context, settings, path, *, private=False):
+def export_report(context, settings, path, *, private=False, aggregates=False):
     report = fresh_report(context, settings)
     destination = Path(bpy.path.abspath(path)).resolve()
     if destination.suffix.lower() != ".json":
@@ -353,6 +378,7 @@ def export_report(context, settings, path, *, private=False):
     if destination.is_relative_to(package):
         raise adapter.InputError("Do not write reports inside the installed Extension")
     # File browser handles overwrite confirmation; serialize before opening.
-    payload = json.dumps(report if private else shared_report(report), ensure_ascii=False, indent=2, allow_nan=False)
+    summarize = review_summary if aggregates else shared_report
+    payload = json.dumps(report if private else summarize(report), ensure_ascii=False, indent=2, allow_nan=False)
     destination.write_text(payload, encoding="utf-8")
     return destination

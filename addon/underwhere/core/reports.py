@@ -26,3 +26,30 @@ def shared_report(report):
         "timings_seconds": report["timings_seconds"], "limitations": report["limitations"],
         "warnings": report["warnings"],
     }
+
+
+def review_summary(report):
+    """An explicitly selected, versioned extension. Only aggregate counts leave the session."""
+    summary = shared_report(report)
+    plan = report["output_plan"]
+    regions = report.get("regions", ())
+    review = {
+        "body_faces": len(report["faces"]),
+        "requested_faces": len(plan["requested_faces"]),
+        "shared_vertex_residuals": len(plan["kept_at_shared_vertices"]),
+        "manual_residuals": sum(report["overrides"].get(str(i)) == "HIDE"
+                                for i in plan["kept_at_shared_vertices"]),
+        "regions": len(regions),
+        "intersection_regions": sum("SURFACE_INTERSECTION" in r["reasons"] for r in regions),
+        "affected_faces": sum(len(r["faces"]) for r in regions),
+        "direct_removal": plan.get("output_mode") == "FACE",
+    }
+    if check := report.get("recheck"):
+        review["last_recheck"] = {
+            "copy": bool(check["actual"]), "limited": any(f["limited"] for f in check["frames"]),
+            "rays": sum(f["rays"] for f in check["frames"]),
+            "changed_rays": sum(f["changed"] for f in check["frames"]),
+            "lost_faces": len(check["lost"]), "revealed_faces": len(check["behind"]),
+        }
+    summary.update(schema_version="1.8.0", review=review)
+    return summary

@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "addon"))
 sys.path.insert(0, str(Path(__file__).parent))
 import underwhere
-from underwhere import workflow, ui, overlay
+from underwhere import workflow, ui, overlay, i18n
 import fixtures as fx
 
 OUT = ROOT / "outputs/underwhere"
@@ -119,10 +119,23 @@ def tick():
                 # The colours drawn on the Body itself, through and behind the clothing.
                 s.display_target = 'ON_BODY'
                 assert overlay.is_shown(bpy.context.scene), s.status
-                for xray in (True, False):
-                    s.overlay_xray = xray
-                    bpy.ops.wm.redraw_timer(type='DRAW_WIN_SWAP', iterations=1)
-                    assert overlay.STATS["last_error"] is None, overlay.STATS["last_error"]
+                # Return to Blender between draws. A synchronous redraw_timer
+                # can re-enter the event loop while a depsgraph update is pending.
+                s.overlay_xray = True
+                stage = 41
+                area.tag_redraw()
+            elif stage in (41, 42):
+                assert overlay.STATS["last_error"] is None, overlay.STATS["last_error"]
+                if overlay.STATS["draws"] < stage - 40:
+                    ticks += 1
+                    assert ticks < 100, "overlay draw timeout"
+                    area.tag_redraw()
+                    return .1
+                if stage == 41:
+                    s.overlay_xray = False
+                    stage = 42
+                    area.tag_redraw()
+                    return .25
                 assert overlay.STATS["draws"] >= 2, "on-Body colours were not drawn"
                 s.display_target = 'BESIDE'
                 checks.append("on_body_overlay_draw")
@@ -137,6 +150,27 @@ def tick():
             elif stage == 5:
                 bpy.ops.screen.screenshot(filepath=str(OUT / "gui_smoke.png"))
                 checks.append("viewport_screenshot")
+                s = fx.square_grid()
+                bpy.ops.underwhere.analyze()
+                prefs = bpy.context.preferences.view
+                for language in ('ja_JP', 'en_US'):
+                    prefs.language = language
+                    prefs.use_translate_interface = True
+                    bpy.ops.underwhere.clear_choices()
+                    bpy.ops.underwhere.apply()
+                    for ids in ([5], [5, 6, 9], [0, 1, 2, 3, 9]):
+                        bpy.ops.underwhere.clear_choices()
+                        ui.select_body_faces(bpy.context, s, ids)
+                        bpy.ops.underwhere.override(action='HIDE', review_only=False)
+                        bpy.ops.object.mode_set(mode='OBJECT')
+                        r = workflow.read_report(s)
+                        assert ui.missed_message(ui.output_feedback(r))
+                        assert ('指定' in ui.missed_message(ui.output_feedback(r))) == (language == 'ja_JP')
+                        for step, panel in (('REVIEW', 'UNDERWHERE_PT_results'), ('EXPORT', 'UNDERWHERE_PT_output')):
+                            s.ui_step = step
+                            bpy.ops.wm.call_panel(name=panel, keep_open=False)
+                            area.tag_redraw()
+                    checks.append('output_warnings_' + language)
                 temporary = bpy.data.scenes.new('Modal scene deletion')
                 bpy.context.window.scene = temporary
                 fx.setup()
