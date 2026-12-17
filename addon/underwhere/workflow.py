@@ -10,6 +10,7 @@ import bpy
 
 from . import blender_adapter as adapter, regions
 from .analysis import analyze_steps
+from .timeline import temporary_frames
 from .core.contracts import output_plan, removal_counts
 from .core.contracts import aggregate, finding, CANDIDATE, KEEP, REVIEW
 from .core.reports import review_summary, shared_report
@@ -19,7 +20,13 @@ BUSY = set()
 DIRTY = set()
 REPORT_CACHE = OrderedDict()
 LIVE_GUARDS = {}
+REVIEW_STATS = {}
+PREFLIGHT_GUARDS = {}
+RETURN_PREVIEWS = {}
 MODAL_OWNERS = {}
+CHECKING_COPIES = {}
+PENDING_STATES = set()
+JOB_LABELS = {}
 MAX_REPORT_REVISIONS = 64
 REFERENCE_SCHEMA = "UNDERWHERE_SESSION_REPORT_REFERENCE_V1"
 
@@ -52,9 +59,59 @@ def cache_report(token, report):
         REPORT_CACHE.popitem(last=False)
     runs = {value["run_id"] for value in REPORT_CACHE.values()}
     LIVE_RUNS.intersection_update(runs)
+    PENDING_STATES.intersection_update(runs)
     for run_id in list(LIVE_GUARDS):
         if run_id not in runs:
             LIVE_GUARDS.pop(run_id)
+            REVIEW_STATS.pop(run_id, None)
+    # The UI list is transient. Keep it per run in the window manager so it
+    # cannot turn into thousands of scene properties in a saved .blend.
+    lists = bpy.context.window_manager.underwhere_lists
+    for i in reversed(range(len(lists))):
+        if lists[i].name not in runs:
+            lists.remove(i)
+
+
+def invalidate_edited_copy(scene, depsgraph=None):
+    """Drop only the actual-copy inspection. Input verdicts stay reusable."""
+    settings = scene.underwhere
+    try:
+        report = read_report(settings)
+    except adapter.InputError:
+        return
+    if not report.get("recheck", {}).get("actual"):
+        return
+    output = report["outputs"][-1]
+    objects = {scene.objects.get(name) for name in output["objects"]}
+    changed = None in objects
+    if not changed:
+        changed = any(obj.type != 'MESH' or obj.get(adapter.OWNER) != "OUTPUT"
+                      or obj.hide_render or obj.hide_viewport
+                      or not obj.visible_camera or obj.is_holdout or obj.is_shadow_catcher
+                      or any(m.show_viewport != m.show_render for m in obj.modifiers)
+                      for obj in objects)
+    if not changed and depsgraph is None and bpy.context.scene == scene:
+        try:
+            for obj in objects:
+                adapter.check_visibility(bpy.context, obj)
+        except adapter.InputError:
+            changed = True
+    if not changed and depsgraph is not None:
+        # Frame navigation animates both source and copy. The original pose
+        # will be verified on return. Direct edits at that pose expire the check.
+        start = report["input"]
+        if (scene.frame_current, scene.frame_subframe) == (start["frame"], start["subframe"]):
+            data = {obj.data for obj in objects} | {obj.data.shape_keys for obj in objects}
+            changed = any(update.id.original in data or (update.id.original in objects and
+                          (update.is_updated_geometry or update.is_updated_transform))
+                          for update in depsgraph.updates)
+    if changed:
+        # Do not write to RNA from a depsgraph handler.
+        for token, cached in list(REPORT_CACHE.items()):
+            if cached.get("recheck") is report["recheck"]:
+                current = cached.copy()
+                current.pop("recheck")
+                REPORT_CACHE[token] = current
 
 
 def topology_digest(report):
@@ -96,6 +153,10 @@ def inspection_key(report):
 def save_report(settings, report):
     # Undo stores only a tiny immutable revision reference. Geometry/evidence
     # stays in bounded session memory; revisions share those immutable arrays.
+    try:
+        new_run = read_report(settings)["run_id"] != report["run_id"]
+    except adapter.InputError:
+        new_run = True
     stored = report.copy()
     stored["overrides"] = report.get("overrides", {}).copy()
     stored["outputs"] = list(report.get("outputs", []))
@@ -110,18 +171,27 @@ def save_report(settings, report):
     cache_report(token, stored)
     settings.result_json = json.dumps({"schema": REFERENCE_SCHEMA, "token": token}, separators=(",", ":"))
     remember_choices(settings, stored)
-    settings.issues.clear()
+    settings.region_index = min(settings.region_index, max(1, len(stored["regions"])))
+    settings.example_index = min(settings.example_index, max(1, len(stored.get("recheck", {}).get("examples", []))))
+    if not new_run:
+        return  # Findings are immutable for the lifetime of a run.
+    entries = bpy.context.window_manager.underwhere_lists.add()
+    entries.name = stored["run_id"]
+    settings.issue_index = 0
+    settings.face_index = 0
+    settings.region_index = settings.example_index = 1
     for face in report["faces"]:
         if face["finding"] or face["verdict"] == REVIEW:
-            item = settings.issues.add()
+            item = entries.issues.add()
             item.face = face["face"]
             item.label = face["finding"] or face["verdict"]
 
 
 def discard_legacy_report(settings):
+    if "issues" in settings:
+        del settings["issues"]
     if len(settings.result_json) > 256:
         settings.result_json = ""
-        settings.issues.clear()
         settings.status = "STALE: legacy embedded report removed; Analyze again"
 
 
@@ -133,13 +203,30 @@ def guard(context, settings):
             settings.existing_mask, adapter.visibility_signature(context, settings))
 
 
-def fresh_report(context, settings, *, verify=True):
+def session_report(context, settings):
+    key = scene_key(context.scene)
+    if key in BUSY:
+        raise adapter.InputError("ANALYSIS_ALREADY_RUNNING")
     report = read_report(settings)
     if report["run_id"] not in LIVE_RUNS:
         settings.status = "STALE: re-analyze after loading or enabling"
         raise adapter.InputError(settings.status)
+    return report
+
+
+def choice_report(context, settings):
+    """Only the current mesh and face mapping are needed to record a choice.
+    Input edits during selection may invalidate other poses. Leave those
+    checks pending until an operation actually consumes multi-pose evidence.
+    """
+    return fresh_report(context, settings, verify=False, choice=True)
+
+
+def fresh_report(context, settings, *, verify=True, choice=False):
+    report = session_report(context, settings)
     key = scene_key(context.scene)
-    if not verify and key not in DIRTY and LIVE_GUARDS.get(report["run_id"]) == guard(context, settings):
+    if (not verify and key not in DIRTY and (choice or report["run_id"] not in PENDING_STATES)
+            and LIVE_GUARDS.get(report["run_id"]) == guard(context, settings)):
         return report
     BUSY.add(key)
     try:
@@ -148,7 +235,11 @@ def fresh_report(context, settings, *, verify=True):
             # frame_set can reset unkeyed animation edits. Reject a changed
             # current input before touching the timeline.
             if fingerprint == report["fingerprint"]:
-                validate_states(context, settings, report)
+                if choice and len(report["sampled_states"]) > 1:
+                    PENDING_STATES.add(report["run_id"])
+                else:
+                    validate_states(context, settings, report)
+                    PENDING_STATES.discard(report["run_id"])
     except Exception:
         settings.status = "STALE: input is no longer supported"
         raise
@@ -165,11 +256,10 @@ def fresh_report(context, settings, *, verify=True):
 
 @contextmanager
 def object_mode(context, settings):
-    if context.mode == 'EDIT_MESH' and context.edit_object and adapter.is_preview(context.edit_object):
-        # Selecting on the comparison mesh is a view-only activity; leave it.
-        bpy.ops.object.mode_set(mode='OBJECT')
-    was_edit = context.mode == 'EDIT_MESH' and context.edit_object is not None and \
-        context.edit_object in adapter.body_objects(settings)
+    active = context.edit_object
+    was_edit = context.mode == 'EDIT_MESH' and active is not None and (
+        active in adapter.body_objects(settings) or adapter.is_preview(active))
+    editing = set(context.objects_in_mode) if was_edit else set()
     if context.mode != 'OBJECT' and not was_edit:
         obj = context.edit_object or context.active_object
         code = "EDIT_MODE_ELSEWHERE" if context.mode.startswith('EDIT') else "OTHER_MODE_ELSEWHERE"
@@ -179,8 +269,17 @@ def object_mode(context, settings):
             bpy.ops.object.mode_set(mode='OBJECT')
         yield
     finally:
-        if was_edit and context.mode == 'OBJECT' and settings.body:
+        if was_edit and context.mode == 'OBJECT':
+            # Only objects in the original edit session should re-enter it.
+            others = set(context.selected_objects) - editing
+            for obj in others:
+                obj.select_set(False)
+            for obj in editing:
+                obj.select_set(True)
+            context.view_layer.objects.active = active
             bpy.ops.object.mode_set(mode='EDIT')
+            for obj in others:
+                obj.select_set(True)
 
 
 def selected_frames(settings):
@@ -204,13 +303,42 @@ def validate_states(context, settings, report):
     states = [s for s in states if (s['frame'], s['subframe']) != original]
     if not states:
         return
-    try:
+    with temporary_frames(context):
         for state in states:
             scene.frame_set(state['frame'], subframe=state['subframe'])
             if adapter.snapshot(context, settings)[1] != state['fingerprint']:
                 raise adapter.InputError('STALE: sampled frame changed; Analyze again')
-    finally:
-        scene.frame_set(original[0], subframe=original[1])
+
+
+def verify_copy_steps(context, settings, report, revision):
+    """Check every sampled frame, restoring the original pose before yielding.
+
+    Watch for edits between slices. Synchronous frame evaluations trigger
+    depsgraph callbacks too, so only watch while suspended in the event loop.
+    """
+    scene = context.scene
+    key = scene_key(scene)
+    baseline = LIVE_GUARDS.get(report["run_id"])
+    states = report["sampled_states"]
+    for n, state in enumerate(states):
+        CHECKING_COPIES[key] = False
+        try:
+            yield n / len(states)
+        finally:
+            edited = CHECKING_COPIES.pop(key, False)
+        if (edited or settings.result_json != revision or context.mode != 'OBJECT'
+                or report["run_id"] not in LIVE_RUNS or guard(context, settings) != baseline):
+            raise adapter.InputError("STALE: inputs changed; Analyze again")
+        with temporary_frames(context, enabled=n > 0):
+            if n:
+                scene.frame_set(state["frame"], subframe=state["subframe"])
+            if adapter.snapshot(context, settings)[1] != state["fingerprint"]:
+                raise adapter.InputError("STALE: sampled frame changed; Analyze again")
+    if len(states) > 1 and adapter.snapshot(context, settings)[1] != report["fingerprint"]:
+        raise adapter.InputError("STALE: inputs changed; Analyze again")
+    DIRTY.discard(key)
+    PENDING_STATES.discard(report["run_id"])
+    return report
 
 
 def required_states(settings, base):
@@ -224,7 +352,6 @@ def state_caption(report):
 
 def analyze_states(context, settings, base, fingerprint, states):
     scene = context.scene
-    original = scene.frame_current, scene.frame_subframe
     existing_hidden = set(base["existing_mask"]["hidden_faces"])
     merged = None
     sampled = []
@@ -233,11 +360,9 @@ def analyze_states(context, settings, base, fingerprint, states):
         if number == 0:
             state, state_fingerprint = base, fingerprint
         else:
-            try:
+            with temporary_frames(context):
                 scene.frame_set(frame, subframe=subframe)
                 state, state_fingerprint = adapter.snapshot(context, settings)
-            finally:
-                scene.frame_set(original[0], subframe=original[1])
         if (state["body"]["polygons"] != base["body"]["polygons"] or
                 state["existing_mask"]["hidden_faces"] != base["existing_mask"]["hidden_faces"]):
             raise adapter.InputError("STATE_TOPOLOGY_OR_MASK_CHANGED")
@@ -370,6 +495,8 @@ def run_sync(context, settings):
 
 
 def export_report(context, settings, path, *, private=False, aggregates=False):
+    if private and aggregates:
+        raise adapter.InputError("Choose either a review summary or full diagnostics.")
     report = fresh_report(context, settings)
     destination = Path(bpy.path.abspath(path)).resolve()
     if destination.suffix.lower() != ".json":

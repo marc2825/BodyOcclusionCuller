@@ -22,14 +22,28 @@ def _center(report, face):
 
 def capture_state(evidence, result, number):
     """Call before merging states. Retain only problems with a frame-specific cause."""
+    # Reuse immutable classifications across neighboring faces. Static poses
+    # can also share location and cause data without dropping frame identity.
+    reasons_by_value, sources_by_value = {}, {}
     for face in result["faces"]:
         sources = face.pop("region_sources", ())
         if face["verdict"] == REVIEW or face["finding"]:
             i = face["face"]
-            event = Evidence(number, face["verdict"], tuple(sorted(face["reason_codes"])),
-                             tuple(sorted(tuple(source) for source in sources)), face["area"],
-                             _center(result, i), face["witness"])
-            evidence.setdefault(i, []).append(event)
+            history = evidence.setdefault(i, [])
+            reasons = tuple(sorted(face["reason_codes"]))
+            sources = tuple(sorted(tuple(source) for source in sources))
+            center = _center(result, i)
+            if history:
+                previous = history[-1]
+                if reasons == previous.reasons:
+                    reasons = previous.reasons
+                if sources == previous.sources:
+                    sources = previous.sources
+                if center == previous.center:
+                    center = previous.center
+            history.append(Evidence(number, face["verdict"], reasons_by_value.setdefault(reasons, reasons),
+                                    sources_by_value.setdefault(sources, sources), face["area"],
+                                    center, face["witness"]))
 
 
 def _signature(report, i, events, missed):
@@ -37,7 +51,7 @@ def _signature(report, i, events, missed):
     history = tuple((event.state, event.verdict, event.reasons, event.sources) for event in events)
     # Absent contact/material metadata must not fuse unrelated garments.
     unknown = any(event.verdict == REVIEW and not event.sources and
-                  set(event.reasons) - {"SPATIAL_COVER_INCOMPLETE_OR_DEGENERATE", "NO_COMPLETE_EVIDENCE"}
+                  set(event.reasons) - {"SPATIAL_COVER_INCOMPLETE", "DEGENERATE_TRIANGLE", "NO_COMPLETE_EVIDENCE"}
                   for event in events)
     # A manual Hide on an otherwise visible face may have no problem history.
     witness = face.get("witness") or {}

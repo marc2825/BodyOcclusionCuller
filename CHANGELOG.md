@@ -1,5 +1,27 @@
 # 変更履歴
 
+## 1.8.1
+
+**プレリリース**　Blender の「ディスクからインストール」で `underwhere-1.8.1.zip` を選びます。`underwhere_demo.blend` は合成形状のサンプルです。[操作ガイド](https://github.com/marc2825/BodyOcclusionCuller/blob/v1.8.1/docs/user/QUICKSTART_JA.md)
+
+- カスタム法線の長さがゼロの箇所と、再符号化で方向が 0.1° を超えて 1° 以内で変わった箇所を警告します。大きなずれや、元は有効だった法線の消失ではコピー作成を中止します。
+- 複数フレームでの「残す」「隠す」を軽くしました。書き出し用コピーを作る前には指定フレームをすべて検査し、画面から中止できます。
+- 標準の Smooth by Angle を使えるようにし、シェーダーノードの移動やモディファイアの折りたたみで再解析が必要になる問題を修正しました。
+- 再検査では手動の「不透明」の指定を含む結果と外した結果を分けます。「光線を増やす」では開口の狙い点も増やします。重複した継ぎ目の辺は開口の計算時だけまとめます。
+
+- 素体パーツ間のメッシュ共有を解析前に検出し、旧名称で保存したパーツ一覧を復元します。解析後に追加した独立辺も変更として検出します。
+- Basis とメッシュの座標が異なる場合でも削除コピーで各キーを照合し、頂点方式の作業用グループを取り除きます。
+- 開口部があるとき、別の方向からも検査し、頂点方式で残りやすい境界の候補面を細かく調べます。独立再検査では細分化された縁や検査上限を扱い、レンダーに出ないコピーを拒否します。
+- 自己遮蔽の試行では軽く湾曲した四角形を検査できます。折り返しや縮退のある形状は引き続き除外し、試行結果を自動出力に使いません。
+- フレーム走査後の未確定の編集、複数オブジェクト編集、代表例からの比較表示の復帰を修正しました。メッシュの健全性検査を中断できます。
+- 診断データと集計の同時指定を拒否し、デモ生成、ZIP 内容照合、GUI 自動試験を強化しました。
+
+### English
+
+Install `underwhere-1.8.1.zip` from disk. [User guide](https://github.com/marc2825/BodyOcclusionCuller/blob/v1.8.1/docs/user/OVERVIEW_EN.md)
+
+1.8.1 supports the built-in Smooth by Angle setup, reports small normal changes, and separates recheck results with and without manual opacity assumptions. Multi-frame output checks can be cancelled. This patch preserves distinct Basis coordinates, restores multi-part settings, checks open rims and boundary faces more closely, and invalidates edited copy checks. Recheck the latest copy before export. Finite samples can still miss visible skin.
+
 ## 1.8.0
 
 1.2.0 以降の改善をまとめたプレリリースです。Blender の **プリファレンス → エクステンションを入手 → ディスクからインストール** で `underwhere-1.8.0.zip` を選んでください。`underwhere_demo.blend` は操作を試せるサンプルです。

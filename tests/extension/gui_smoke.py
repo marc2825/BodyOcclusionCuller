@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "addon"))
 sys.path.insert(0, str(Path(__file__).parent))
 import underwhere
-from underwhere import workflow, ui, overlay, i18n
+from underwhere import workflow, ui, overlay, i18n, regions_ui
 import fixtures as fx
 
 OUT = ROOT / "outputs/underwhere"
@@ -150,6 +150,58 @@ def tick():
             elif stage == 5:
                 bpy.ops.screen.screenshot(filepath=str(OUT / "gui_smoke.png"))
                 checks.append("viewport_screenshot")
+                _, shell, s = fx.setup()
+                s.scope, s.frames = 'EXPLICIT_FRAMES', '10'
+                shell.keyframe_insert("location", frame=1)
+                shell.location.x = 4
+                shell.keyframe_insert("location", frame=10)
+                bpy.context.scene.frame_set(1)
+                bpy.ops.underwhere.analyze()
+                assert ui.comparison_shown(bpy.context.scene)
+                regions_ui._view(bpy.context, workflow.read_report(s),
+                                 dict(state=1, witness=None, center=(0., 0., 0.)))
+                assert bpy.context.scene.frame_current == 10
+                stage = 51
+                return 1.0
+            elif stage == 51:
+                ui.freshness_timer()
+                assert not ui.comparison_shown(bpy.context.scene)
+                regions_ui._back(bpy.context, s, workflow.read_report(s))
+                assert bpy.context.scene.frame_current == 1 and ui.comparison_shown(bpy.context.scene)
+                checks.append("comparison_after_example")
+                assert bpy.ops.underwhere.health('INVOKE_DEFAULT') == {'RUNNING_MODAL'}
+                s.cancel_requested = True
+                stage = 52
+            elif stage == 52:
+                if workflow.BUSY:
+                    return .1
+                assert "health_checks" not in workflow.read_report(s)
+                checks.append("health_cancel")
+                assert bpy.ops.underwhere.health('INVOKE_DEFAULT') == {'RUNNING_MODAL'}
+                stage = 53
+            elif stage == 53:
+                if workflow.BUSY:
+                    return .1
+                assert workflow.read_report(s)["health_checks"]["complete"], s.status
+                checks.append("health_complete")
+                assert bpy.ops.underwhere.verified_copy('INVOKE_DEFAULT') == {'RUNNING_MODAL'}
+                assert ui.current_report(bpy.context) is not None
+                s.cancel_requested = True
+                stage = 54
+            elif stage == 54:
+                if workflow.BUSY:
+                    return .1
+                assert not workflow.read_report(s)["outputs"]
+                assert bpy.context.scene.frame_current == 1
+                checks.append("multi_frame_copy_cancel")
+                assert bpy.ops.underwhere.verified_copy('INVOKE_DEFAULT') == {'RUNNING_MODAL'}
+                stage = 55
+            elif stage == 55:
+                if workflow.BUSY:
+                    return .1
+                assert len(workflow.read_report(s)["outputs"]) == 1, s.status
+                assert bpy.context.scene.frame_current == 1
+                checks.append("multi_frame_copy_complete")
                 s = fx.square_grid()
                 bpy.ops.underwhere.analyze()
                 prefs = bpy.context.preferences.view

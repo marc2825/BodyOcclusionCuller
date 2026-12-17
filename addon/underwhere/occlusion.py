@@ -46,9 +46,24 @@ def _restriction(state, report):
                for i in set(obj["material_indices"])):
             return "MATERIAL"
     check = health.inspect(state)
-    if not check["complete"] or any(row["role"] == 'BODY' or row["kind"] != 'OPEN'
-                                    for row in check["items"]):
-        return "GEOMETRY"
+    if not check["complete"]:
+        return "LIMIT"
+    objects = {obj["name"]: obj for obj in (body, *state["occluders"])}
+    for row in check["items"]:
+        if row["role"] == "CLOTHING" and row["kind"] == "OPEN":
+            continue
+        if row["kind"] != "WARPED_QUAD":
+            return "GEOMETRY"
+        # Mild curvature is advisory. Use Blender's actual tessellation and
+        # still reject degenerate or folded pairs, even on a single quad.
+        surface = objects[row["name"]]
+        normals = {i: [] for i in row["faces"]}
+        for face, tri in surface["triangles"]:
+            if face in normals:
+                a, b, c = (Vector(surface["vertices"][v]) for v in tri)
+                normals[face].append((b-a).cross(c-a))
+        if any(len(pair) != 2 or not pair[0].dot(pair[1]) > 0 for pair in normals.values()):
+            return "GEOMETRY"
     # Require positive signed volume in this coordinate system.
     v = [Vector(p) for p in body["vertices"]]
     if sum(v[a].dot(v[b].cross(v[c])) for _, (a, b, c) in body["triangles"]) <= 0:
@@ -92,13 +107,17 @@ def screen(state, clothing, keepers, targets, budget):
     body = state["body"]
     config = state["settings"]
     eps = config["touch_tolerance"]
+    openings, issues = analysis.opening_targets(state["occluders"])
+    if any("OPENING_BUDGET_EXCEEDED" in item["reason_codes"] for item in issues):
+        return {}, {}, None
     fixed = [(f, tri) for f, tri in body["triangles"] if f in keepers]
     if not fixed:
         return {}, {}, 0
     support = BVHTree.FromPolygons(body["vertices"], [t for _, t in fixed], all_triangles=True)
     cover = analysis.hemisphere_cover(radians(config["epsilon_degrees"]), max_level=4)
-    openings, issues = analysis.opening_targets(state["occluders"])
-    if issues or cover.realized_max_edge > radians(config["epsilon_degrees"]) + 1e-12:
+    if cover.realized_max_edge > radians(config["epsilon_degrees"]) + 1e-12:
+        return {}, {}, None
+    if issues:
         return {}, {}, 0
     invalid = set()
     dependencies = defaultdict(set)

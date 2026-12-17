@@ -44,13 +44,31 @@ def scalar(value):
         return str(type(value).__name__)
 
 
+def _display_properties(value):
+    # Only ignore fields that affect editor widgets or the viewport swatch.
+    # In particular keep node mute, shader inputs, culling and render flags.
+    if isinstance(value, bpy.types.Modifier):
+        return {"show_expanded", "is_active", "show_in_editmode", "show_on_cage",
+                "show_group_selector", "show_manage_panel", "open_output_attributes_panel",
+                "open_manage_panel", "open_bake_panel", "open_named_attributes_panel",
+                "open_bake_data_blocks_panel", "open_warnings_panel"}
+    if isinstance(value, bpy.types.Node):
+        return {"select", "location", "location_absolute", "width", "height", "hide", "label", "show_options",
+                "show_preview", "show_texture", "use_custom_color", "color", "parent"}
+    if isinstance(value, bpy.types.Material):
+        return {"preview_render_type", "use_preview_world", "diffuse_color", "metallic",
+                "roughness", "specular_color", "specular_intensity", "pass_index"}
+    return set()
+
+
 def rna_values(value):
     # Execution timings, user counts and runtime IDs are not inputs.
     # Including those would make a duplicate or even a depsgraph refresh stale.
+    ignored = _display_properties(value)
     return {"rna_type": value.bl_rna.identifier, **{
             p.identifier: scalar(getattr(value, p.identifier))
             for p in value.bl_rna.properties
-            if p.identifier != "rna_type" and not p.is_readonly
+            if p.identifier != "rna_type" and p.identifier not in ignored and not p.is_readonly
             and p.type != 'COLLECTION'}}
 
 
@@ -205,6 +223,45 @@ def body_parts(report):
              "vertex_offset": 0, "vertex_count": len(report["preview_vertices"])}]
 
 
+def check_visibility(context, obj):
+    if obj.name not in context.view_layer.objects or not obj.visible_get():
+        raise InputError(f"HIDDEN_INPUT: {obj.name}; make it visible in this view layer")
+    if obj.hide_render:
+        raise InputError(f"RENDER_HIDDEN_INPUT: {obj.name}")
+    if (not getattr(obj, "visible_camera", True) or getattr(obj, "is_holdout", False)
+            or getattr(obj, "is_shadow_catcher", False)):
+        raise InputError(f"CAMERA_VISIBILITY_UNTRUSTED: {obj.name}")
+    layers = [context.view_layer.layer_collection]
+    while layers:
+        layer = layers.pop()
+        layers.extend(layer.children)
+        if obj.name in layer.collection.all_objects and (
+                layer.collection.hide_render or layer.holdout or layer.indirect_only):
+            raise InputError(f"COLLECTION_VISIBILITY_UNTRUSTED: {obj.name}/{layer.name}")
+    if obj.is_instancer:
+        raise InputError(f"INSTANCING_UNSUPPORTED: {obj.name}")
+
+
+def shading_only(modifier):
+    """Recognize the bundled Smooth by Angle operation by capability, not name.
+
+    No nested groups, output attributes, material edits, displacements, or
+    topology operations. geometry() also checks the evaluated corner order.
+    """
+    if modifier.type != 'NODES' or not modifier.node_group:
+        return False
+    tree = modifier.node_group
+    allowed = {'NodeGroupInput', 'NodeGroupOutput', 'GeometryNodeSetShadeSmooth',
+               'GeometryNodeInputMeshEdgeAngle', 'GeometryNodeInputShadeSmooth',
+               'GeometryNodeInputEdgeSmooth', 'FunctionNodeBooleanMath', 'FunctionNodeCompare'}
+    types = {node.bl_idname for node in tree.nodes}
+    if not {'NodeGroupInput', 'NodeGroupOutput', 'GeometryNodeSetShadeSmooth'} <= types <= allowed:
+        return False
+    outputs = [item for item in tree.interface.items_tree
+               if item.item_type == 'SOCKET' and item.in_out == 'OUTPUT']
+    return len(outputs) == 1 and outputs[0].socket_type == 'NodeSocketGeometry'
+
+
 def inputs(context, settings):
     if context.mode != 'OBJECT':
         raise InputError("OBJECT_MODE_REQUIRED: switch to Object Mode before analysis/output")
@@ -221,6 +278,8 @@ def inputs(context, settings):
         raise InputError("DUPLICATE_OBJECT: Body cannot also be an occluder")
     if len(set(bodies)) != len(bodies):
         raise InputError("DUPLICATE_OBJECT: a Body part is listed twice")
+    if len({part.data for part in bodies}) != len(bodies):
+        raise InputError("SHARED_BODY_MESH")
     if len(bodies) > 1 and settings.mode == 'AUDIT':
         raise InputError("MULTI_BODY_AUDIT_UNSUPPORTED: Audit one Body object at a time")
     for obj in bodies + occluders:
@@ -228,22 +287,7 @@ def inputs(context, settings):
             raise InputError(f"EMPTY_OR_NON_MESH: {obj.name}")
         if obj.library or obj.data.library or obj.override_library or not obj.is_editable:
             raise InputError(f"LINKED_OR_READ_ONLY: {obj.name}; create a local copy first")
-        if obj.name not in context.view_layer.objects or not obj.visible_get():
-            raise InputError(f"HIDDEN_INPUT: {obj.name}; make it visible in this view layer")
-        if obj.hide_render:
-            raise InputError(f"RENDER_HIDDEN_INPUT: {obj.name}")
-        if (not getattr(obj, "visible_camera", True) or getattr(obj, "is_holdout", False)
-                or getattr(obj, "is_shadow_catcher", False)):
-            raise InputError(f"CAMERA_VISIBILITY_UNTRUSTED: {obj.name}")
-        layers = [context.view_layer.layer_collection]
-        while layers:
-            layer = layers.pop()
-            layers.extend(layer.children)
-            if obj.name in layer.collection.all_objects and (
-                    layer.collection.hide_render or layer.holdout or layer.indirect_only):
-                raise InputError(f"COLLECTION_VISIBILITY_UNTRUSTED: {obj.name}/{layer.name}")
-        if obj.is_instancer:
-            raise InputError(f"INSTANCING_UNSUPPORTED: {obj.name}")
+        check_visibility(context, obj)
         # Judge each axis, not the determinant: FBX imports commonly use object
         # scales such as 0.0001 (determinant 1e-12) with perfectly sized meshes.
         axes = obj.matrix_world.to_3x3()
@@ -270,7 +314,8 @@ def inputs(context, settings):
                 continue
             # Disabled unknown modifiers also refuse: the output must not become
             # silently different when switched on for rendering or later editing.
-            if modifier.type != 'ARMATURE' and not (obj not in bodies and modifier.type == 'SOLIDIFY'):
+            if (modifier.type != 'ARMATURE' and not shading_only(modifier)
+                    and not (obj not in bodies and modifier.type == 'SOLIDIFY')):
                 raise InputError(f"MODIFIER_UNSUPPORTED: {obj.name}/{modifier.name} ({modifier.type})")
             if modifier.show_viewport != modifier.show_render:
                 raise InputError(f"MODIFIER_VISIBILITY_MISMATCH: {modifier.name}")
@@ -353,6 +398,7 @@ def geometry(obj, depsgraph, *, require_correspondence=True):
             "weights": [[(g.group, g.weight) for g in v.groups] for v in obj.data.vertices],
             "modifiers": [rna_values(m) for m in obj.modifiers],
             "source_polygons_digest": digest(source),
+            "source_edges_digest": edge_digest(obj.data),
             "shape_keys": [] if keys is None else [
                 (k.name, k.value, k.mute, k.relative_key.name, coordinates_digest(k.data))
                 for k in keys.key_blocks],
@@ -390,6 +436,13 @@ def occluder_geometry(context, obj):
     result["opening_geometry"] = {"vertices": source["vertices"], "polygons": source["polygons"]}
     result["opening_geometry_policy"] = "PRE_SOLIDIFY_EVALUATED"
     return result
+
+
+def edge_digest(mesh):
+    # Polygon corners omit wire edges, including wires attached to a cut.
+    endpoints = array('i', [0]) * (2 * len(mesh.edges))
+    mesh.edges.foreach_get("vertices", endpoints)
+    return hashlib.sha256(endpoints.tobytes()).hexdigest()
 
 
 def coordinates_digest(points):
@@ -495,15 +548,17 @@ def apply_duplicate(context, settings, report, *, deleted=False):
             part["face_count"] != len(obj.data.polygons) for part, obj in zip(parts, bodies)):
         raise InputError("STALE: Body objects changed; Analyze again")
     created = []
+    normals = preservation.normal_diagnostics()
     try:
         for obj, part in zip(bodies, parts):
             created.append(duplicate_part(context, obj, target if obj == bodies[0] else None,
-                                          report, plan, part, deleted))
+                                          report, plan, part, deleted, normals))
     except Exception:
         for name in created:
             remove_owned(bpy.data.objects[name["object"]])
         raise
     return {"object": created[0]["object"], "objects": [item["object"] for item in created],
+            "normal_check": normals,
             "group": created[0]["group"],
             "modifier": None if deleted else created[0]["modifier"],
             "kind": "FACE_COPY" if direct else "DELETED_COPY" if deleted else "MASK_COPY",
@@ -512,7 +567,7 @@ def apply_duplicate(context, settings, report, *, deleted=False):
             "plan": plan}
 
 
-def duplicate_part(context, body, target, report, plan, part, deleted):
+def duplicate_part(context, body, target, report, plan, part, deleted, normals):
     face_offset, face_count = part["face_offset"], part["face_count"]
     vertex_offset, vertex_count = part["vertex_offset"], part["vertex_count"]
     removed = [v - vertex_offset for v in plan["removed_vertices"]
@@ -531,7 +586,8 @@ def duplicate_part(context, body, target, report, plan, part, deleted):
             duplicate.modifiers.remove(duplicate.modifiers[target.name])
         if plan.get("output_mode") == "FACE":
             local = {i - face_offset for i in hidden}
-            ids = preservation.delete_geometry(duplicate.data, faces=local, source=body.data)
+            ids = preservation.delete_geometry(duplicate.data, faces=local, source=body.data,
+                                               diagnostics=normals)
             if set(range(vertex_count)).difference(ids["POINT"]) != set(removed):
                 raise InputError("OUTPUT_EVALUATION_MISMATCH")
             preservation.verify_bindings(body, duplicate)
@@ -540,6 +596,7 @@ def duplicate_part(context, body, target, report, plan, part, deleted):
             if counts != expected:
                 raise InputError("OUTPUT_EVALUATION_MISMATCH")
             return {"object": duplicate.name, "group": None, "modifier": None, "counts": counts}
+        active = duplicate.vertex_groups.active_index
         group = duplicate.vertex_groups.new(name="UnderWhere_Hide")
         if removed:
             group.add(removed, 1.0, 'REPLACE')
@@ -556,11 +613,16 @@ def duplicate_part(context, body, target, report, plan, part, deleted):
             raise InputError(f"OUTPUT_EVALUATION_MISMATCH: expected {expected}, evaluated {counts}")
         if deleted:
             duplicate.modifiers.remove(mod)
-            preservation.delete_geometry(duplicate.data, vertices=removed, source=body.data)
+            duplicate.vertex_groups.remove(group)
+            if duplicate.vertex_groups:
+                duplicate.vertex_groups.active_index = active
+            preservation.delete_geometry(duplicate.data, vertices=removed, source=body.data,
+                                         diagnostics=normals)
             preservation.verify_bindings(body, duplicate)
             counts = evaluated_counts(context, duplicate)
             if counts != expected:
                 raise InputError("DELETED_COPY_EVALUATION_MISMATCH")
+            return {"object": duplicate.name, "group": None, "modifier": None, "counts": counts}
         return {"object": duplicate.name, "group": group.name, "modifier": modifier_name,
                 "counts": counts}
     except Exception:
@@ -574,6 +636,7 @@ def measure_plan(context, settings, report):
     try:
         return {
             "verified_with_blender": True,
+            "normal_check": output["normal_check"],
             "plan_digest": digest(output["plan"]),
             "remaining_polygons": output["evaluated_remaining_polygons"],
             "remaining_triangles": output["evaluated_remaining_triangles"],

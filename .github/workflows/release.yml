@@ -48,6 +48,13 @@ jobs:
         id: blender
         uses: ./.github/actions/setup-blender
 
+      - name: GUI smoke tests
+        env:
+          BLENDER: ${{ steps.blender.outputs.blender }}
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          XDG_SESSION_TYPE: x11
+        run: xvfb-run -a -s "-screen 0 1280x900x24" python scripts/extension/run_gui_tests.py
+
       - name: Blender integration tests
         env:
           BLENDER: ${{ steps.blender.outputs.blender }}

@@ -6,6 +6,7 @@ Body 素体, clothing 衣装, Hideable 隠せる, Visible 見える, Unsure 要�
 Keep 残す, Hide 隠す, Analyze 調べる, comparison 比較メッシュ."""
 
 JA = {
+    "Checking frames before copying": "コピー前に各フレームを検査中",
     # Steps and panels
     "Set up": "準備",
     "Review": "確認",
@@ -337,7 +338,22 @@ JA = {
     "Clothing has too many openings": "衣装の開口部が多すぎる",
     "Clothing mesh is non-manifold": "衣装のメッシュが非多様体",
     "Opening in Solidify clothing": "厚みを付けた衣装の開口部",
-    "Sampling too coarse, or a degenerate face": "サンプルが粗い、または面が潰れている",
+    "Sampling too coarse": "サンプルが粗い",
+    "Zero or near-zero triangle area": "三角形の面積がゼロまたはごく小さい",
+    "Inspect collapsed vertices on a working copy. Finer sampling cannot repair geometry.":
+        "作業用コピーで重なった頂点を確認してください。細かさを変えても形状は直りません。",
+    "Leave Pose or Edit Mode on {name} and return to Object Mode.":
+        "{name} のポーズモードまたは編集モードを終了し、オブジェクトモードに戻してください。",
+    "Unsupported modifier {name}. Remove it on a working copy if shape keys prevent applying it.":
+        "{name} は未対応です。シェイプキーがあり適用できない場合は、作業用コピーで取り除いてください。",
+    "Copies have new names. Restore the original names and hierarchy in the export scene.":
+        "コピーの名前は変わります。書き出し用のシーンで元の名前と階層に戻してください。",
+    "Undefined source normals on {count} corners. Check shading.":
+        "元の法線がゼロのコーナーが {count} 個あります。陰影を確認してください。",
+    "Normals changed over 0.1° on {count} corners (max {angle}°). Check shading.":
+        "法線が 0.1° を超えて変化したコーナーが {count} 個あります（最大 {angle}°）。陰影を確認してください。",
+    "Some faces stay covered only with your Opaque settings. Verify the materials.":
+        "「不透明」の指定を外すと見える面があります。材質を確認してください。",
     "Material may be see-through": "素材が透けるかもしれない",
     "Shader not supported": "未対応のシェーダー",
     "Clothing has no material": "衣装に素材がない",
@@ -415,6 +431,8 @@ JA = {
     "No unsure faces in the selection. Turn off Only change unsure faces to change others.":
         "選んだ範囲に要確認の面がありません。ほかの面を変えるには「要確認の面だけ変える」をオフにします。",
     "No matching faces": "当てはまる面がありません",
+    "Body parts share a mesh. Make each mesh single-user before analysis.": "素体の各パーツが同じメッシュを共有しています。解析前にメッシュをシングルユーザー化してください。",
+    "Choose either a review summary or full diagnostics.": "確認件数付きの集計か詳細診断のいずれかを選んでください。",
     "Face index out of range": "面の番号が範囲外です",
     "No ray was recorded for this face.": "この面には光線の記録がありません。",
     "Use View ray from a 3D View.": "「光線から見る」は 3D ビューから使ってください。",

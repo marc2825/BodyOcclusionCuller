@@ -9,6 +9,9 @@ def _retained(context, state, hidden, objects):
     retained = []
     graph = context.evaluated_depsgraph_get()
     for part, obj in zip(body["parts"], objects, strict=True):
+        adapter.check_visibility(context, obj)
+        if any(m.show_render != m.show_viewport for m in obj.modifiers):
+            raise adapter.InputError(CHANGED)
         start = part["face_offset"]
         ids = [i for i in range(start, start+part["face_count"]) if i not in hidden]
         evaluated = obj.evaluated_get(graph)
@@ -38,7 +41,7 @@ def _geometry(context, settings, sampled, hidden, objects):
     scene = context.scene
     current = scene.frame_current, scene.frame_subframe
     point = sampled["frame"], sampled["subframe"]
-    try:
+    with workflow.temporary_frames(context, enabled=point != current):
         if point != current:
             scene.frame_set(point[0], subframe=point[1])
         state, fingerprint = adapter.snapshot(context, settings)
@@ -46,15 +49,14 @@ def _geometry(context, settings, sampled, hidden, objects):
             raise adapter.InputError("STALE: sampled frame changed; Analyze again")
         retained = _retained(context, state, hidden, objects) if objects else None
         return state, retained
-    finally:
-        if current != point:
-            scene.frame_set(current[0], subframe=current[1])
 
 
 def prepare(context, settings, actual, extended, *, interactive):
     if context.mode != 'OBJECT':
         raise adapter.InputError("OBJECT_MODE_REQUIRED")
-    report = workflow.fresh_report(context, settings)
+    # _geometry validates the fingerprint of every pose, including the
+    # current one. Do not repeat the entire scan before the first timer tick.
+    report = workflow.session_report(context, settings)
     if actual:
         selection.output_objects(context, report)
     return _steps(context, settings, report, settings.result_json, actual, extended, interactive)
@@ -66,6 +68,7 @@ def _steps(context, settings, report, revision, actual, extended, interactive):
     states = report["sampled_states"]
     limit = max(sightlines.RAY_LIMIT, 1_048_576 // len(states)) if extended else sightlines.RAY_LIMIT
     frames, lost, behind, examples = [], set(), set(), []
+    without = set()
 
     def guard():
         start = report["input"]
@@ -76,6 +79,8 @@ def _steps(context, settings, report, revision, actual, extended, interactive):
         return selection.output_objects(context, report) if actual else None
 
     for n, sampled in enumerate(states):
+        if interactive:
+            yield .8 * n / len(states)
         objects = guard()
         # Before advancing the timeline, catch any unkeyed changes made while
         # processing the previous frame. A frame_set could erase those edits.
@@ -87,7 +92,7 @@ def _steps(context, settings, report, revision, actual, extended, interactive):
             try:
                 while True:
                     try:
-                        yield (n+next(steps))/len(states)
+                        yield .8 * (n+next(steps))/len(states)
                     except StopIteration as done:
                         stats = done.value
                         break
@@ -95,6 +100,7 @@ def _steps(context, settings, report, revision, actual, extended, interactive):
                 steps.close()
         else:
             stats = sightlines.scan(state, hidden, retained, limit, requested=requested)
+        without.update(stats.pop("without_assumptions", ()))
         behind.update(stats.pop("behind"))
         hits = stats.pop("examples")
         lost.update(hits)
@@ -104,12 +110,15 @@ def _steps(context, settings, report, revision, actual, extended, interactive):
         del state, retained
     if interactive:
         # The user may have edited either the source or the output during sampling.
-        for sampled in states:
+        for n, sampled in enumerate(states):
+            yield .8 + .2 * n / len(states)
             _geometry(context, settings, sampled, hidden, guard())
     if len(states) > 1 and adapter.snapshot(context, settings)[1] != report["fingerprint"]:
         raise adapter.InputError("STALE: inputs changed; Analyze again")
     result = dict(actual=actual, extended=extended, key=workflow.inspection_key(report), frames=frames,
                   lost=sorted(lost), behind=sorted(behind), examples=examples,
+                  uses_assumptions=any(row.get("assumed") for row in frames),
+                  without_assumptions=sorted(without), assumption_only=sorted(without - lost),
                   manual=sum(report["overrides"].get(str(i)) == "HIDE" for i in lost))
     workflow.save_report(settings, dict(report, recheck=result))
     return result

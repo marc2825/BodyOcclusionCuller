@@ -6,6 +6,7 @@ from bpy.types import Operator
 
 from . import blender_adapter as adapter, health, selection, ui, workflow
 from .i18n import t
+from .inspection_job import InspectionJob
 
 LABELS = {
     'OPEN': "Boundary loops",
@@ -64,27 +65,31 @@ JA = {
 }
 
 
-class UNDERWHERE_OT_health(ui.SafeOperator, Operator):
+class UNDERWHERE_OT_health(InspectionJob, ui.SafeOperator, Operator):
     bl_idname = "underwhere.health"
     bl_label = "Check this pose"
     bl_description = "Check Body and clothing geometry at the current frame without changing verdicts"
     bl_options = {'UNDO'}
 
-    def execute(self, context):
-        try:
-            self.available(context)
-            if context.mode != 'OBJECT':
-                raise adapter.InputError("OBJECT_MODE_REQUIRED")
-            s = context.scene.underwhere
-            report = workflow.fresh_report(context, s).copy()
-            state, fingerprint = adapter.snapshot(context, s)
-            if fingerprint != report["fingerprint"]:
-                raise adapter.InputError("STALE: inputs changed; Analyze again")
-            report["health_checks"] = health.inspect(state)
-            workflow.save_report(s, report)
-            return {'FINISHED'}
-        except Exception as exc:
-            return self.fail(context, exc)
+    def steps(self, context):
+        self.available(context)
+        if context.mode != 'OBJECT':
+            raise adapter.InputError("OBJECT_MODE_REQUIRED")
+        s = context.scene.underwhere
+        report = workflow.fresh_report(context, s)
+        state, fingerprint = adapter.snapshot(context, s)
+        if fingerprint != report["fingerprint"]:
+            raise adapter.InputError("STALE: inputs changed; Analyze again")
+        self._revision = s.result_json
+        return health.inspect(state, incremental=True)
+
+    def complete(self, context, result):
+        s = context.scene.underwhere
+        report = workflow.read_report(s)
+        if (context.scene != self._scene or s.result_json != self._revision
+                or adapter.snapshot(context, s)[1] != report["fingerprint"]):
+            raise adapter.InputError("STALE: inputs changed; Analyze again")
+        workflow.save_report(s, dict(report, health_checks=result))
 
 
 def _select(context, settings, report, target, issue):

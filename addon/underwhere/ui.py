@@ -24,6 +24,7 @@ from .core.contracts import (
     existing_mask_warning, output_feedback,
 )
 from .i18n import CTX, t, tip
+from .inspection_job import InspectionJob
 
 JOBS = []
 PRESET_APPLY = set()
@@ -38,7 +39,8 @@ REASON_LABELS = {
     "OPENING_BUDGET_EXCEEDED": "Clothing has too many openings",
     "NONMANIFOLD_OCCLUDER": "Clothing mesh is non-manifold",
     "SOLIDIFY_OPENING_UNRESOLVED": "Opening in Solidify clothing",
-    "SPATIAL_COVER_INCOMPLETE_OR_DEGENERATE": "Sampling too coarse, or a degenerate face",
+    "SPATIAL_COVER_INCOMPLETE": "Sampling too coarse",
+    "DEGENERATE_TRIANGLE": "Zero or near-zero triangle area",
     "ALPHA_OR_TRANSMISSION_UNTRUSTED": "Material may be see-through",
     "UNSUPPORTED_SHADER": "Shader not supported",
     "MISSING_MATERIAL": "Clothing has no material",
@@ -69,7 +71,8 @@ REASON_HINTS = {
     "CONTACT_OR_DEPTH_TIE": _FIT_HINT,
     "OCCLUDER_TOPOLOGY_AMBIGUITY": "Fix the named clothing mesh, or decide by eye",
     "SOLIDIFY_OPENING_UNRESOLVED": _LOOK_HINT,
-    "SPATIAL_COVER_INCOMPLETE_OR_DEGENERATE":
+    "DEGENERATE_TRIANGLE": "Inspect collapsed vertices on a working copy. Finer sampling cannot repair geometry.",
+    "SPATIAL_COVER_INCOMPLETE":
         "Choose Fine and analyze again; if every face shows this, check the Body's scale",
     "NO_COMPLETE_EVIDENCE": _LOOK_HINT,
 }
@@ -87,6 +90,7 @@ ERROR_TEXT = {
     "BODY_MESH_REQUIRED": "Choose a mesh as the Body.",
     "BODY_PART_REQUIRED": "Remove the empty entries from the Body parts.",
     "OCCLUDER_MESH_REQUIRED": "Add at least one clothing mesh, and remove empty entries.",
+    "SHARED_BODY_MESH": "Body parts share a mesh. Make each mesh single-user before analysis.",
     "DUPLICATE_OBJECT": "An object is listed twice. The Body and its parts cannot also be clothing.",
     "MULTI_BODY_AUDIT_UNSUPPORTED": "Checking an existing mask works on one Body object at a time.",
     "EMPTY_OR_NON_MESH": "{name} is not a mesh with faces.",
@@ -102,7 +106,8 @@ ERROR_TEXT = {
     "MASK_GROUP_MISSING": "The vertex group of the Mask modifier is missing.",
     "MASK_VISIBILITY_MISMATCH": "Give the Mask modifier the same viewport and render visibility.",
     "MASK_MUST_BE_LAST": "Move the Mask modifier to the bottom of the stack.",
-    "MODIFIER_UNSUPPORTED": "The modifier {name} is not supported. Use a working copy with it applied.",
+    "RIG_MODE": "Leave Pose or Edit Mode on {name} and return to Object Mode.",
+    "MODIFIER_UNSUPPORTED": "Unsupported modifier {name}. Remove it on a working copy if shape keys prevent applying it.",
     "MODIFIER_VISIBILITY_MISMATCH": "The modifier {name} has different viewport and render visibility.",
     "TOPOLOGY_CORRESPONDENCE_FAILED": "{name} changes its faces when evaluated. Use a working copy with its modifiers applied.",
     "EMPTY_EVALUATED_MESH": "{name} has no faces after its modifiers.",
@@ -175,13 +180,28 @@ def describe_message(text):
 
 
 def review_reason_counts(report):
+    return review_stats(report)[0]
+
+
+def review_stats(report):
+    # Compute immutable face tallies once per run, never per panel redraw.
+    run = report.get("run_id")
+    if run in workflow.REVIEW_STATS:
+        return workflow.REVIEW_STATS[run]
     counts = {}
+    materials = Counter()
     for face in report["faces"]:
         if face["verdict"] == REVIEW or face["finding"]:
             for code in face["reason_codes"]:
                 if code not in INFORMATIONAL_REASONS:
                     counts[code] = counts.get(code, 0) + 1
-    return sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+        witness = face.get("witness")
+        if face["verdict"] == REVIEW and witness and witness.get("material_verdict") in MATERIAL_REASONS:
+            materials[witness.get("material")] += 1
+    result = sorted(counts.items(), key=lambda item: (-item[1], item[0])), materials.most_common()
+    if run in workflow.LIVE_RUNS:
+        workflow.REVIEW_STATS[run] = result
+    return result
 
 
 def editing_comparison(context):
@@ -262,7 +282,7 @@ def draw_comparison(context, settings, report):
 def display_changed(self, context):
     """Move the colours to the newly chosen place."""
     scene = getattr(context, "scene", None)
-    if scene is None or not comparison_shown(scene):
+    if scene is None or workflow.scene_key(scene) in workflow.BUSY or not comparison_shown(scene):
         return
     try:
         if editing_comparison(context):
@@ -278,7 +298,8 @@ def overlay_style_changed(self, context):
 
 def preview_filter_changed(self, context):
     scene = getattr(context, "scene", None)
-    if scene is None or self.preview_mode != 'CLASSIFY' or not comparison_shown(scene):
+    if (scene is None or workflow.scene_key(scene) in workflow.BUSY or
+            self.preview_mode != 'CLASSIFY' or not comparison_shown(scene)):
         return
     try:
         was_selecting = editing_comparison(context)
@@ -296,6 +317,8 @@ def select_body_faces(context, settings, indices):
     import bmesh
     layout = body_layout(settings)
     objects = [obj for obj, _ in layout]
+    if len({obj.data for obj in objects}) != len(objects):
+        raise adapter.InputError("SHARED_BODY_MESH")
     if context.mode == 'EDIT_MESH':
         # Leaving the comparison is harmless; any other mesh may hold user edits.
         if context.edit_object not in objects and not editing_comparison(context):
@@ -357,9 +380,18 @@ class UNDERWHERE_Issue(PropertyGroup):
     label: StringProperty()
 
 
+class UNDERWHERE_IssueList(PropertyGroup):
+    issues: CollectionProperty(type=UNDERWHERE_Issue, options={'SKIP_SAVE'})
+
+
 def issue_changed(self, context):
-    if 0 <= self.issue_index < len(self.issues):
-        self.face_index = self.issues[self.issue_index].face
+    try:
+        report = workflow.read_report(self)
+    except adapter.InputError:
+        return
+    entries = context.window_manager.underwhere_lists.get(report["run_id"])
+    if entries and 0 <= self.issue_index < len(entries.issues):
+        self.face_index = entries.issues[self.issue_index].face
 
 
 class UNDERWHERE_Occluder(PropertyGroup):
@@ -402,7 +434,6 @@ class UNDERWHERE_Settings(PropertyGroup):
     ], update=input_changed)
     frames: StringProperty(name="Frames", default="1, 10, 20", update=input_changed, translation_context=CTX,
                            description="Frame numbers separated by commas")
-    issues: CollectionProperty(type=UNDERWHERE_Issue)
     issue_index: IntProperty(update=issue_changed)
     preset: EnumProperty(name="Detail", translation_context=CTX, items=[
         ('QUICK', "Fast", "Coarse sampling for a quick first look"),
@@ -580,9 +611,11 @@ class UNDERWHERE_OT_preflight(SafeOperator, Operator):
 
     def execute(self, context):
         key = workflow.scene_key(context.scene)
+        acquired = False
         try:
             self.available(context)
             workflow.BUSY.add(key)
+            acquired = True
             s = context.scene.underwhere
             state, _ = adapter.snapshot(context, s)
             verdicts = Counter(m["verdict"] for o in state["occluders"] for m in o["materials"]
@@ -594,6 +627,7 @@ class UNDERWHERE_OT_preflight(SafeOperator, Operator):
                 "mask_warning": existing_mask_warning(s.mode, state["existing_mask"],
                                                       len(state["body"]["polygons"])),
             }
+            workflow.PREFLIGHT_GUARDS[key] = workflow.guard(context, s)
             s.notice = json.dumps(notice)
             s.status = "Preflight OK"
             lines = preflight_lines(notice)
@@ -603,7 +637,8 @@ class UNDERWHERE_OT_preflight(SafeOperator, Operator):
         except Exception as exc:
             return self.fail(context, exc)
         finally:
-            workflow.BUSY.discard(key)
+            if acquired:
+                workflow.BUSY.discard(key)
 
 
 class UNDERWHERE_OT_analyze(SafeOperator, Operator):
@@ -652,6 +687,7 @@ class UNDERWHERE_OT_analyze(SafeOperator, Operator):
         if getattr(self, '_cleaned', False):
             return
         self._cleaned = True
+        owns_iterator = self._iterator is not None
         try:
             if self._iterator:
                 self._iterator.close()
@@ -666,7 +702,7 @@ class UNDERWHERE_OT_analyze(SafeOperator, Operator):
                     pass
                 self._timer = None
             key = getattr(self, '_key', None)
-            if workflow.MODAL_OWNERS.get(key) == getattr(self, '_token', None):
+            if owns_iterator and workflow.MODAL_OWNERS.get(key) == getattr(self, '_token', None):
                 workflow.MODAL_OWNERS.pop(key, None)
                 workflow.BUSY.discard(key)
             if self in JOBS:
@@ -854,7 +890,7 @@ class UNDERWHERE_OT_edit_selection(SafeOperator, Operator):
                     select_body_faces(context, s, [])
             else:
                 obj = adapter.current_preview(context.scene)
-                if obj is None:
+                if obj is None or obj.get("underwhere_pose"):
                     # Show the comparison instead of asking for another click.
                     if context.mode == 'EDIT_MESH' and not editing_body(context, s):
                         raise adapter.InputError(leave_other_edit_mode_message(context))
@@ -983,6 +1019,8 @@ class UNDERWHERE_OT_override(SafeOperator, Operator):
             s = context.scene.underwhere
             preview_indices = None
             if editing_preview:
+                if preview_obj.get("underwhere_pose"):
+                    raise adapter.InputError("Restore comparison")
                 preview_indices = adapter.selected_preview_faces(preview_obj)
                 if not preview_indices:
                     # Checked before leaving Edit Mode so the user can simply drag.
@@ -992,7 +1030,7 @@ class UNDERWHERE_OT_override(SafeOperator, Operator):
                 raise adapter.InputError(leave_other_edit_mode_message(context))
             if was_edit:
                 bpy.ops.object.mode_set(mode='OBJECT')
-            report = workflow.fresh_report(context, s).copy()
+            report = workflow.choice_report(context, s).copy()
             report['overrides'] = report['overrides'].copy()
             if preview_indices is not None:
                 indices = preview_indices
@@ -1070,7 +1108,7 @@ class UNDERWHERE_OT_clear_choices(SafeOperator, Operator):
         try:
             self.available(context)
             s = context.scene.underwhere
-            report = workflow.fresh_report(context, s).copy()
+            report = workflow.choice_report(context, s).copy()
             report["overrides"] = {}
             report["carried_choices"] = 0
             report["output_verification"] = adapter.measure_plan(context, s, report)
@@ -1094,7 +1132,9 @@ class UNDERWHERE_OT_apply(SafeOperator, Operator):
     def invoke(self, context, event):
         try:
             self.available(context)
-            workflow.fresh_report(context, context.scene.underwhere, verify=False)
+            report = workflow.session_report(context, context.scene.underwhere)
+            self._revision = context.scene.underwhere.result_json
+            self._multi = len(report["sampled_states"]) > 1
             return context.window_manager.invoke_props_dialog(self, width=440)
         except Exception as exc:
             return self.fail(context, exc)
@@ -1110,6 +1150,7 @@ class UNDERWHERE_OT_apply(SafeOperator, Operator):
                      translate=False)
         layout.label(text=t("Inspected frames: {frames}", frames=workflow.state_caption(report)[:60]),
                      translate=False)
+        draw_warning(layout, t("Copies have new names. Restore the original names and hierarchy in the export scene."))
         if output_ui.direct(report):
             draw_warning(layout, t(output_ui.DIRECT))
         else:
@@ -1118,25 +1159,59 @@ class UNDERWHERE_OT_apply(SafeOperator, Operator):
             draw_warning(layout, item["text"])
 
     def execute(self, context):
-        key = workflow.scene_key(context.scene)
         try:
             self.available(context)
             s = context.scene.underwhere
+            if getattr(self, "_revision", s.result_json) != s.result_json:
+                raise adapter.InputError("STALE: inputs changed; Analyze again")
+            if getattr(self, "_multi", False) and not bpy.app.background:
+                # Start only after confirmation. The inner operator owns the
+                # timer and the undo step for the completed set of copies.
+                result = bpy.ops.underwhere.verified_copy('INVOKE_DEFAULT', deleted=self.deleted)
+                return {'INTERFACE'} if result == {'RUNNING_MODAL'} else result
             report = workflow.fresh_report(context, s)
+            key = workflow.scene_key(context.scene)
             workflow.BUSY.add(key)
-            began = time.perf_counter()
-            output = adapter.apply_duplicate(context, s, report, deleted=self.deleted)
-            output["seconds"] = time.perf_counter() - began
-            report = report.copy()
-            report['outputs'] = report['outputs'] + [output]
-            workflow.save_report(s, report)
-            self.report({'INFO'}, t("Created {names}. The original is unchanged.",
-                                    names=", ".join(output.get("objects", [output["object"]]))))
+            try:
+                _publish_copy(self, context, report)
+            finally:
+                workflow.BUSY.discard(key)
             return {'FINISHED'}
         except Exception as exc:
             return self.fail(context, exc)
-        finally:
-            workflow.BUSY.discard(key)
+
+
+def _publish_copy(operator, context, report):
+    settings = context.scene.underwhere
+    began = time.perf_counter()
+    output = adapter.apply_duplicate(context, settings, report, deleted=operator.deleted)
+    output["seconds"] = time.perf_counter() - began
+    try:
+        workflow.save_report(settings, dict(report, outputs=report["outputs"] + [output]))
+    except Exception:
+        for name in output["objects"]:
+            adapter.remove_owned(bpy.data.objects[name])
+        raise
+    operator.report({'INFO'}, t("Created {names}. The original is unchanged.",
+                                names=", ".join(output["objects"])))
+    for warning in normal_warnings(output):
+        operator.report({'WARNING'}, warning)
+
+
+class UNDERWHERE_OT_verified_copy(InspectionJob, SafeOperator, Operator):
+    bl_idname = "underwhere.verified_copy"
+    bl_label = "Checking frames before copying"
+    bl_options = {'INTERNAL', 'UNDO'}
+    deleted: BoolProperty(options={'HIDDEN', 'SKIP_SAVE'})
+
+    def steps(self, context):
+        self.available(context)
+        s = context.scene.underwhere
+        report = workflow.session_report(context, s)
+        return workflow.verify_copy_steps(context, s, report, s.result_json)
+
+    def complete(self, context, result):
+        _publish_copy(self, context, result)
 
 
 class UNDERWHERE_OT_select_output(SafeOperator, Operator):
@@ -1177,6 +1252,14 @@ class UNDERWHERE_OT_export(SafeOperator, Operator, ExportHelper):
                           translation_context=CTX,
                           description="Includes purchased mesh geometry and names; never attach it to a public issue")
 
+    def invoke(self, context, event):
+        try:
+            self.available(context)
+            workflow.fresh_report(context, context.scene.underwhere)
+            return ExportHelper.invoke(self, context, event)
+        except Exception as exc:
+            return self.fail(context, exc)
+
     def execute(self, context):
         try:
             self.available(context)
@@ -1203,7 +1286,7 @@ class UNDERWHERE_OT_repair_policy(SafeOperator, Operator):
         try:
             self.available(context)
             s = context.scene.underwhere
-            report = workflow.fresh_report(context, s).copy()
+            report = workflow.choice_report(context, s).copy()
             if report["input"]["mode"] != "AUDIT":
                 raise adapter.InputError("The repair policy applies only when checking an existing mask.")
             report["repair_policy"] = self.policy
@@ -1279,7 +1362,7 @@ def is_busy(context):
 
 def current_report(context):
     s = context.scene.underwhere
-    if not s.result_json or is_busy(context):
+    if not s.result_json or (is_busy(context) and workflow.scene_key(context.scene) not in workflow.JOB_LABELS):
         return None
     try:
         return workflow.read_report(s)
@@ -1337,10 +1420,7 @@ def preflight_lines(notice):
 
 def material_blockers(report):
     """(material name, unsure face count) for untrusted clothing materials, largest first."""
-    counts = Counter(face["witness"].get("material") for face in report["faces"]
-                     if face["verdict"] == REVIEW and face["witness"]
-                     and face["witness"].get("material_verdict") in MATERIAL_REASONS)
-    return counts.most_common()
+    return review_stats(report)[1]
 
 
 def stale_explanation(status):
@@ -1358,6 +1438,8 @@ def stale_explanation(status):
 
 def stale_guard(layout, settings):
     """Say why a result panel is disabled, then return its disabled body layout."""
+    if workflow.BUSY and workflow.scene_key(settings.id_data) in workflow.BUSY:
+        layout.enabled = False
     if not settings.status.startswith("STALE"):
         return layout
     layout.label(text=t("Out of date. Use Analyze again at the top."), icon='ERROR', translate=False)
@@ -1379,7 +1461,7 @@ def summary_line(report):
 
 
 KNOWN_STATUS = ("READY", "Choose Body and occluders", "Analyzing", "Cancelled", "CHECK", "STALE",
-                "Preflight OK", "Frame ", "Build ", "Sample ", "Face ")
+                "Preflight OK", "Frame ", "Build ", "Sample ")
 
 
 def status_view(context, settings, report):
@@ -1417,7 +1499,8 @@ def draw_status(layout, context, settings, report):
     box = layout.box()
     column = box.column(align=True)
     if is_busy(context):
-        column.label(text=t("Analyzing…"), icon='TIME', translate=False)
+        job = workflow.JOB_LABELS.get(workflow.scene_key(context.scene))
+        column.label(text=t(job) if job else t("Analyzing…"), icon='TIME', translate=False)
         column.progress(factor=settings.progress, type='BAR', text=f"{round(settings.progress * 100)}%")
         box.operator("underwhere.cancel", text=t("Cancel"), icon='CANCEL', translate=False)
         return
@@ -1443,7 +1526,22 @@ def missed_message(feedback):
              "{count} faces marked to hide remain in the output because they share vertices.", count=f"{count:,}")
 
 
+def normal_warnings(output):
+    stats = output.get("normal_check", {})
+    if stats.get("undefined"):
+        yield t("Undefined source normals on {count} corners. Check shading.",
+                count=stats["undefined"])
+    if stats.get("rounded"):
+        yield t("Normals changed over 0.1° on {count} corners (max {angle}°). Check shading.",
+                count=stats["rounded"], angle=f'{stats["max_degrees"]:.3f}')
+
+
 def output_warnings(report, feedback):
+    for text in normal_warnings(report["output_verification"]):
+        yield {"text": text, "actions": []}
+    if report.get("recheck", {}).get("assumption_only"):
+        yield {"text": t("Some faces stay covered only with your Opaque settings. Verify the materials."),
+               "actions": []}
     checks = report.get("fixed_pose_checks")
     if checks and checks["key"][:2] == (report["run_id"], report["output_verification"]["plan_digest"]):
         if any(row["visible"] or row["unsure"] for row in checks["rows"]):
@@ -1498,8 +1596,8 @@ def next_steps(report, feedback=None):
         else:
             decide.append({"text": t("Clothing without a material. Unsure faces because of it: {count}",
                                      count=f"{count:,}"), "count": count, "actions": []})
-    open_faces = sum(1 for face in report["faces"]
-                     if face["verdict"] == REVIEW and str(face["face"]) not in overrides)
+    open_faces = report["counts"].get(REVIEW, 0) - sum(
+        report["faces"][int(i)]["verdict"] == REVIEW for i in overrides)
     if open_faces:
         decide.append({"text": t("Unsure faces left: {count}. Look at them and choose Keep or Hide.",
                                  count=f"{open_faces:,}"), "count": open_faces, "actions": [("review",)]})
@@ -1742,9 +1840,10 @@ class UNDERWHERE_PT_results(ResultPanel, Panel):
         column.label(text=summary_line(report), icon='MOD_MASK', translate=False)
         column.progress(factor=share, type='BAR',
                         text=t("{hidden} of {total} faces", hidden=f"{hidden:,}", total=f"{total:,}"))
-        grid = layout.grid_flow(columns=3, even_columns=True, align=True)
         for label, caption, icon in VERDICT_ROW:
-            grid.label(text=f"{t(caption)} {counts.get(label, 0):,}", icon=icon, translate=False)
+            row = column.row(align=True)
+            row.label(text=t(caption), icon=icon, translate=False)
+            row.label(text=f"{counts.get(label, 0):,}", translate=False)
         if report.get("carried_choices"):
             row = layout.row()
             row.label(text=t("Earlier choices kept: {count}", count=report["carried_choices"]), icon='INFO',
@@ -1774,6 +1873,11 @@ class UNDERWHERE_PT_review(ResultPanel, Panel):
         report = current_report(context)
         layout = stale_guard(self.layout, s)
 
+        displayed = adapter.current_preview(context.scene)
+        if displayed and displayed.get("underwhere_pose"):
+            layout.label(text=t("Only the Body is previewed."), icon='INFO', translate=False)
+            layout.operator("underwhere.preview", text=t("Restore comparison"), translate=False)
+            return
         column = layout.column(align=True)
         row = column.row(align=True)
         row.prop(s, "preview_mode", text="")
@@ -1898,8 +2002,9 @@ class UNDERWHERE_PT_faces(ResultPanel, Panel):
         s = context.scene.underwhere
         report = current_report(context)
         layout = stale_guard(self.layout, s)
-        if s.issues:
-            layout.template_list('UNDERWHERE_UL_issues', '', s, 'issues', s, 'issue_index', rows=4)
+        entries = context.window_manager.underwhere_lists.get(report["run_id"])
+        if entries and entries.issues:
+            layout.template_list('UNDERWHERE_UL_issues', '', entries, 'issues', s, 'issue_index', rows=4)
         else:
             layout.label(text=t("No unsure faces"), icon='CHECKMARK', translate=False)
         box = layout.box()
@@ -1990,6 +2095,14 @@ def on_load(_):
     workflow.LIVE_RUNS.clear()
     workflow.LIVE_GUARDS.clear()
     workflow.REPORT_CACHE.clear()
+    workflow.REVIEW_STATS.clear()
+    for wm in bpy.data.window_managers:
+        wm.underwhere_lists.clear()
+    workflow.PENDING_STATES.clear()
+    workflow.CHECKING_COPIES.clear()
+    workflow.JOB_LABELS.clear()
+    workflow.PREFLIGHT_GUARDS.clear()
+    workflow.RETURN_PREVIEWS.clear()
     workflow.BUSY.clear()
     workflow.DIRTY.clear()
     for scene in bpy.data.scenes:
@@ -2013,7 +2126,7 @@ def migrate_settings(scene):
             material.underwhere_assume_opaque = bool(material['obma_assume_opaque'])
             del material['obma_assume_opaque']
     settings = scene.underwhere
-    if settings.body or settings.occluders:
+    if settings.body or settings.occluders or settings.extra_bodies:
         return
     source_key = next((key for key in ('body_occlusion_mask', 'obma_beta') if scene.get(key)), None)
     if source_key is None:
@@ -2031,8 +2144,11 @@ def migrate_settings(scene):
             if source_key == 'obma_beta' and name in ('spatial_step', 'touch_tolerance'):
                 value *= scene.unit_settings.scale_length
             settings[name] = value
-    for item in legacy.get('occluders', []):
-        settings.occluders.add().object = item.get('object')
+    for name in ('occluders', 'extra_bodies'):
+        for item in legacy.get(name, []):
+            getattr(settings, name).add().object = item.get('object')
+    if settings.extra_bodies and 'use_extra_bodies' not in legacy:
+        settings.use_extra_bodies = True
     settings.status = "STALE: settings migrated to UnderWhere; Analyze again"
     adapter.clear_preview(scene)
     del scene[source_key]
@@ -2075,10 +2191,12 @@ def on_update(scene, depsgraph):
     if scene.library or scene.override_library or not scene.is_editable:
         return
     key = workflow.scene_key(scene)
-    if key in workflow.BUSY or not hasattr(scene, "underwhere"):
+    if (key in workflow.BUSY and key not in workflow.CHECKING_COPIES) or not hasattr(scene, "underwhere"):
         return
-    if not scene.underwhere.result_json:
+    if not scene.underwhere.result_json and key not in workflow.PREFLIGHT_GUARDS:
         return
+    if scene.underwhere.result_json:
+        workflow.invalidate_edited_copy(scene, depsgraph)
     # Pixel payloads are not part of the lightweight material graph hash.
     # Any image/texture update conservatively expires the session, including
     # dependencies buried in a color node group.
@@ -2119,6 +2237,9 @@ def on_update(scene, depsgraph):
         return False
 
     if any(relevant(u) for u in depsgraph.updates):
+        if key in workflow.CHECKING_COPIES:
+            workflow.CHECKING_COPIES[key] = True
+        workflow.PREFLIGHT_GUARDS.pop(key, None)
         workflow.DIRTY.add(key)
 
 
@@ -2131,7 +2252,12 @@ def freshness_timer():
             key = workflow.scene_key(context.scene)
             s = context.scene.underwhere
             workflow.discard_legacy_report(s)
+            if (key not in workflow.BUSY and s.status == "Preflight OK"
+                    and workflow.PREFLIGHT_GUARDS.get(key) != workflow.guard(context, s)):
+                s.notice = ""
+                s.status = "CHECK: inputs updated; verified on next operation"
             if s.result_json and key not in workflow.BUSY:
+                workflow.invalidate_edited_copy(context.scene)
                 try:
                     report = workflow.read_report(s)
                 except adapter.InputError as exc:
@@ -2210,11 +2336,11 @@ FEATURES = (health_ui, poses_ui, occlusion_ui, output_ui, recheck_ui, regions_ui
 CLASSES = (
     *(cls for module in FEATURES for cls in module.CLASSES),
 
-    UNDERWHERE_Issue, UNDERWHERE_Occluder, UNDERWHERE_Settings, UNDERWHERE_OT_setup, UNDERWHERE_OT_occluder,
+    UNDERWHERE_Issue, UNDERWHERE_IssueList, UNDERWHERE_Occluder, UNDERWHERE_Settings, UNDERWHERE_OT_setup, UNDERWHERE_OT_occluder,
     UNDERWHERE_OT_body_part,
     UNDERWHERE_OT_preflight, UNDERWHERE_OT_analyze, UNDERWHERE_OT_cancel,
     UNDERWHERE_OT_preview, UNDERWHERE_OT_face, UNDERWHERE_OT_override, UNDERWHERE_OT_clear_choices,
-    UNDERWHERE_OT_apply, UNDERWHERE_OT_select_output,
+    UNDERWHERE_OT_apply, UNDERWHERE_OT_verified_copy, UNDERWHERE_OT_select_output,
     UNDERWHERE_OT_export, UNDERWHERE_OT_repair_policy, UNDERWHERE_OT_select_group,
     UNDERWHERE_OT_edit_selection, UNDERWHERE_OT_finish_selection,
     UNDERWHERE_OT_go_step, UNDERWHERE_OT_show_colours,
@@ -2237,6 +2363,8 @@ def register():
         for cls in CLASSES:
             bpy.utils.register_class(cls)
             registered.append(cls)
+        bpy.types.WindowManager.underwhere_lists = CollectionProperty(
+            type=UNDERWHERE_IssueList, options={'SKIP_SAVE'})
         bpy.types.Scene.underwhere = PointerProperty(type=UNDERWHERE_Settings)
         bpy.types.Material.underwhere_assume_opaque = BoolProperty(
             name="Opaque", default=False, update=input_changed, translation_context=CTX,
@@ -2254,6 +2382,8 @@ def register():
         for handlers, callback in HANDLERS:
             if callback in handlers:
                 handlers.remove(callback)
+        if hasattr(bpy.types.WindowManager, "underwhere_lists"):
+            del bpy.types.WindowManager.underwhere_lists
         if hasattr(bpy.types.Scene, "underwhere"):
             del bpy.types.Scene.underwhere
         if hasattr(bpy.types.Material, "underwhere_assume_opaque"):
@@ -2273,11 +2403,21 @@ def unregister():
             handlers.remove(callback)
     workflow.LIVE_RUNS.clear()
     workflow.REPORT_CACHE.clear()
+    workflow.REVIEW_STATS.clear()
+    for wm in bpy.data.window_managers:
+        wm.underwhere_lists.clear()
     workflow.LIVE_GUARDS.clear()
+    workflow.PENDING_STATES.clear()
+    workflow.CHECKING_COPIES.clear()
+    workflow.JOB_LABELS.clear()
+    workflow.PREFLIGHT_GUARDS.clear()
+    workflow.RETURN_PREVIEWS.clear()
     workflow.BUSY.clear()
     workflow.DIRTY.clear()
     for scene in bpy.data.scenes:
         adapter.clear_preview(scene)
+    if hasattr(bpy.types.WindowManager, "underwhere_lists"):
+        del bpy.types.WindowManager.underwhere_lists
     if hasattr(bpy.types.Scene, "underwhere"):
         del bpy.types.Scene.underwhere
     if hasattr(bpy.types.Material, "underwhere_assume_opaque"):
