@@ -13,9 +13,7 @@ UnderWhere samples the inspected poses and shows which Body faces are candidates
 
 Pink means **Marked to hide**. Shared vertices can keep those faces in the output. Select them in **Review**, and check the latest copy before export. Clothing fit and weights stay unchanged.
 
-> Development build 1.8.1 adds checks around openings and fixes Body part migration, shape key preservation and copy rechecks. [Changelog](CHANGELOG.md)
->
-> Version 1.8.0 is a prerelease. Automated tests ran on Blender 5.2.3 LTS under Linux / WSL. Windows checks for this build are pending.
+> **1.8.1 prerelease** improves copies with shape keys and custom normals, multi-frame checks and visibility near openings. Automated tests ran on Blender 5.2.3 LTS (Linux / WSL) and 5.3.1 (Windows). [Changelog](CHANGELOG.md)
 
 ## Installation
 

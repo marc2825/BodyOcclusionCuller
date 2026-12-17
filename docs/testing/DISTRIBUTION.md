@@ -14,7 +14,7 @@ Python 29 ファイルについて、関数内も含めて `ast.Import` と `ast
 | 登録処理や他のモジュールを通じて Blender を使う 2 本 | __init__、recheck |
 | 直接 import がないデータ処理・定数等 8 本 | regions、core 内の __init__、contracts、reports、texts_ja、vendor 内の __init__、angular_cover、surface_cover |
 
-直接参照の対象は `bpy`、`bpy_extras`、`bmesh`、`mathutils`、`gpu`、`gpu_extras` です。開発版 1.8.1 では `timeline` が直接参照に加わります。この分類だけでは法的に独立したプログラムかどうかは決まりません。
+直接参照の対象は `bpy`、`bpy_extras`、`bmesh`、`mathutils`、`gpu`、`gpu_extras` です。1.8.1 では `timeline` が直接参照に加わります。この分類だけでは法的に独立したプログラムかどうかは決まりません。
 
 ## 配布先ごとの確認事項
 
