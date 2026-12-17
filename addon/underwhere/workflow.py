@@ -20,9 +20,13 @@ BUSY = set()
 DIRTY = set()
 REPORT_CACHE = OrderedDict()
 LIVE_GUARDS = {}
+REVIEW_STATS = {}
 PREFLIGHT_GUARDS = {}
 RETURN_PREVIEWS = {}
 MODAL_OWNERS = {}
+CHECKING_COPIES = {}
+PENDING_STATES = set()
+JOB_LABELS = {}
 MAX_REPORT_REVISIONS = 64
 REFERENCE_SCHEMA = "UNDERWHERE_SESSION_REPORT_REFERENCE_V1"
 
@@ -55,9 +59,17 @@ def cache_report(token, report):
         REPORT_CACHE.popitem(last=False)
     runs = {value["run_id"] for value in REPORT_CACHE.values()}
     LIVE_RUNS.intersection_update(runs)
+    PENDING_STATES.intersection_update(runs)
     for run_id in list(LIVE_GUARDS):
         if run_id not in runs:
             LIVE_GUARDS.pop(run_id)
+            REVIEW_STATS.pop(run_id, None)
+    # The UI list is transient. Keep it per run in the window manager so it
+    # cannot turn into thousands of scene properties in a saved .blend.
+    lists = bpy.context.window_manager.underwhere_lists
+    for i in reversed(range(len(lists))):
+        if lists[i].name not in runs:
+            lists.remove(i)
 
 
 def invalidate_edited_copy(scene, depsgraph=None):
@@ -163,21 +175,23 @@ def save_report(settings, report):
     settings.example_index = min(settings.example_index, max(1, len(stored.get("recheck", {}).get("examples", []))))
     if not new_run:
         return  # Findings are immutable for the lifetime of a run.
-    settings.issues.clear()
+    entries = bpy.context.window_manager.underwhere_lists.add()
+    entries.name = stored["run_id"]
     settings.issue_index = 0
     settings.face_index = 0
     settings.region_index = settings.example_index = 1
     for face in report["faces"]:
         if face["finding"] or face["verdict"] == REVIEW:
-            item = settings.issues.add()
+            item = entries.issues.add()
             item.face = face["face"]
             item.label = face["finding"] or face["verdict"]
 
 
 def discard_legacy_report(settings):
+    if "issues" in settings:
+        del settings["issues"]
     if len(settings.result_json) > 256:
         settings.result_json = ""
-        settings.issues.clear()
         settings.status = "STALE: legacy embedded report removed; Analyze again"
 
 
@@ -189,7 +203,7 @@ def guard(context, settings):
             settings.existing_mask, adapter.visibility_signature(context, settings))
 
 
-def fresh_report(context, settings, *, verify=True):
+def session_report(context, settings):
     key = scene_key(context.scene)
     if key in BUSY:
         raise adapter.InputError("ANALYSIS_ALREADY_RUNNING")
@@ -197,7 +211,22 @@ def fresh_report(context, settings, *, verify=True):
     if report["run_id"] not in LIVE_RUNS:
         settings.status = "STALE: re-analyze after loading or enabling"
         raise adapter.InputError(settings.status)
-    if not verify and key not in DIRTY and LIVE_GUARDS.get(report["run_id"]) == guard(context, settings):
+    return report
+
+
+def choice_report(context, settings):
+    """Only the current mesh and face mapping are needed to record a choice.
+    Input edits during selection may invalidate other poses. Leave those
+    checks pending until an operation actually consumes multi-pose evidence.
+    """
+    return fresh_report(context, settings, verify=False, choice=True)
+
+
+def fresh_report(context, settings, *, verify=True, choice=False):
+    report = session_report(context, settings)
+    key = scene_key(context.scene)
+    if (not verify and key not in DIRTY and (choice or report["run_id"] not in PENDING_STATES)
+            and LIVE_GUARDS.get(report["run_id"]) == guard(context, settings)):
         return report
     BUSY.add(key)
     try:
@@ -206,7 +235,11 @@ def fresh_report(context, settings, *, verify=True):
             # frame_set can reset unkeyed animation edits. Reject a changed
             # current input before touching the timeline.
             if fingerprint == report["fingerprint"]:
-                validate_states(context, settings, report)
+                if choice and len(report["sampled_states"]) > 1:
+                    PENDING_STATES.add(report["run_id"])
+                else:
+                    validate_states(context, settings, report)
+                    PENDING_STATES.discard(report["run_id"])
     except Exception:
         settings.status = "STALE: input is no longer supported"
         raise
@@ -275,6 +308,37 @@ def validate_states(context, settings, report):
             scene.frame_set(state['frame'], subframe=state['subframe'])
             if adapter.snapshot(context, settings)[1] != state['fingerprint']:
                 raise adapter.InputError('STALE: sampled frame changed; Analyze again')
+
+
+def verify_copy_steps(context, settings, report, revision):
+    """Check every sampled frame, restoring the original pose before yielding.
+
+    Watch for edits between slices. Synchronous frame evaluations trigger
+    depsgraph callbacks too, so only watch while suspended in the event loop.
+    """
+    scene = context.scene
+    key = scene_key(scene)
+    baseline = LIVE_GUARDS.get(report["run_id"])
+    states = report["sampled_states"]
+    for n, state in enumerate(states):
+        CHECKING_COPIES[key] = False
+        try:
+            yield n / len(states)
+        finally:
+            edited = CHECKING_COPIES.pop(key, False)
+        if (edited or settings.result_json != revision or context.mode != 'OBJECT'
+                or report["run_id"] not in LIVE_RUNS or guard(context, settings) != baseline):
+            raise adapter.InputError("STALE: inputs changed; Analyze again")
+        with temporary_frames(context, enabled=n > 0):
+            if n:
+                scene.frame_set(state["frame"], subframe=state["subframe"])
+            if adapter.snapshot(context, settings)[1] != state["fingerprint"]:
+                raise adapter.InputError("STALE: sampled frame changed; Analyze again")
+    if len(states) > 1 and adapter.snapshot(context, settings)[1] != report["fingerprint"]:
+        raise adapter.InputError("STALE: inputs changed; Analyze again")
+    DIRTY.discard(key)
+    PENDING_STATES.discard(report["run_id"])
+    return report
 
 
 def required_states(settings, base):

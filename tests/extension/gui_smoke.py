@@ -184,6 +184,24 @@ def tick():
                     return .1
                 assert workflow.read_report(s)["health_checks"]["complete"], s.status
                 checks.append("health_complete")
+                assert bpy.ops.underwhere.verified_copy('INVOKE_DEFAULT') == {'RUNNING_MODAL'}
+                assert ui.current_report(bpy.context) is not None
+                s.cancel_requested = True
+                stage = 54
+            elif stage == 54:
+                if workflow.BUSY:
+                    return .1
+                assert not workflow.read_report(s)["outputs"]
+                assert bpy.context.scene.frame_current == 1
+                checks.append("multi_frame_copy_cancel")
+                assert bpy.ops.underwhere.verified_copy('INVOKE_DEFAULT') == {'RUNNING_MODAL'}
+                stage = 55
+            elif stage == 55:
+                if workflow.BUSY:
+                    return .1
+                assert len(workflow.read_report(s)["outputs"]) == 1, s.status
+                assert bpy.context.scene.frame_current == 1
+                checks.append("multi_frame_copy_complete")
                 s = fx.square_grid()
                 bpy.ops.underwhere.analyze()
                 prefs = bpy.context.preferences.view

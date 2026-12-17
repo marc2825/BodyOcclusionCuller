@@ -81,6 +81,8 @@ def _validate(context, settings):
     rig = armature(settings)
     if rig is None:
         raise adapter.InputError(RIG)
+    if rig.mode != 'OBJECT':
+        raise adapter.InputError(f"RIG_MODE: {rig.name}")
     if rig.library or rig.data.library or rig.override_library or rig.data.override_library:
         raise adapter.InputError(TRANSFORM)
     axes = rig.matrix_world.to_3x3()
@@ -101,9 +103,10 @@ def _validate(context, settings):
         raise adapter.InputError(DEFORM)
     deform = {b.name for b in rig.data.bones if b.use_deform}
     for obj in bodies + clothes:
-        if len(obj.modifiers) != 1:
+        deformers = [m for m in obj.modifiers if not adapter.shading_only(m)]
+        if len(deformers) != 1:
             raise adapter.InputError(RIG)
-        mod = obj.modifiers[0]
+        mod = deformers[0]
         if mod.type != 'ARMATURE' or mod.object != rig or not mod.show_viewport:
             raise adapter.InputError(RIG)
         groups = {g.index for g in obj.vertex_groups if g.name in deform}
@@ -236,7 +239,7 @@ def _copies(context, rig, sources):
             duplicate.data = mesh
             duplicate.parent = None
             duplicate.matrix_world = obj.matrix_world
-            duplicate.modifiers[0].object = temp_rig
+            next(m for m in duplicate.modifiers if m.type == 'ARMATURE').object = temp_rig
             context.scene.collection.objects.link(duplicate)
         context.view_layer.update()
         yield temp_rig, objects[1:]

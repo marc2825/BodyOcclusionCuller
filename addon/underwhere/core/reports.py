@@ -51,5 +51,7 @@ def review_summary(report):
             "changed_rays": sum(f["changed"] for f in check["frames"]),
             "lost_faces": len(check["lost"]), "revealed_faces": len(check["behind"]),
         }
+        if check.get("uses_assumptions"):
+            review["last_recheck"]["lost_without_assumptions"] = len(check["without_assumptions"])
     summary.update(schema_version="1.8.0", review=review)
     return summary

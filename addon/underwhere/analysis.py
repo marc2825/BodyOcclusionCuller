@@ -23,6 +23,47 @@ LIMITATIONS = [
 ]
 
 
+def rim_surface(geo):
+    """Join exact, oppositely oriented seam pairs for rim queries only.
+
+    Do not proximity-weld a narrow slit or join shells meeting at one point.
+    More than two uses or duplicate faces are ambiguous. Keep those edges
+    separate. Evaluated triangles, health checks and source IDs stay intact.
+    """
+    vertices, polygons = geo["vertices"], geo["polygons"]
+    positions = {}
+    same = [positions.setdefault(tuple(p), i) for i, p in enumerate(vertices)]
+    if len(positions) == len(vertices):
+        return geo
+    uses = {}
+    for face, poly in enumerate(polygons):
+        for a, b in zip(poly, poly[1:] + poly[:1]):
+            x, y = same[a], same[b]
+            if x != y:
+                uses.setdefault((min(x, y), max(x, y)), []).append((a, b, face))
+
+    parent = list(range(len(vertices)))
+
+    def root(i):
+        while i != parent[i]:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for pair in uses.values():
+        if len(pair) != 2:
+            continue
+        (a, b, f), (d, c, g) = pair
+        if (a == c and b == d) or same[a] != same[c] or same[b] != same[d]:
+            continue
+        if {same[v] for v in polygons[f]} == {same[v] for v in polygons[g]}:
+            continue
+        for u, v in ((a, c), (b, d)):
+            x, y = root(u), root(v)
+            parent[max(x, y)] = min(x, y)
+    return dict(vertices=vertices, polygons=[[root(i) for i in poly] for poly in polygons])
+
+
 def opening_targets(objects, limit=64):
     """Additional counterexample rays, never an occlusion certificate.
 
@@ -33,7 +74,7 @@ def opening_targets(objects, limit=64):
     targets = []
     issues = []
     for obj in objects:
-        opening_geometry = obj.get("opening_geometry", obj)
+        opening_geometry = rim_surface(obj.get("opening_geometry", obj))
         object_targets = []
         object_reasons = []
         edges = Counter()
@@ -165,7 +206,8 @@ def analyze_steps(state, fingerprint):
                 normal = geometric_normal(*points)
                 if not spatial.usable or normal is None:
                     labels.append(REVIEW)
-                    reasons.add("SPATIAL_COVER_INCOMPLETE_OR_DEGENERATE")
+                    reasons.add("DEGENERATE_TRIANGLE" if spatial.degenerate or normal is None
+                                else "SPATIAL_COVER_INCOMPLETE")
                     continue
                 directions = oriented_directions(fine if fringe else cover, normal)
                 # Both hemispheres also inspect thin/open or reversed body surfaces.

@@ -25,6 +25,10 @@ JA = {
     "Budget reached. Coverage is partial.": "検査上限に達しました。一部のみの検査です。",
     "Unverified clothing materials were ignored.": "不透明と確認できない衣装を除いて調べました。",
     "Finite rays, two-sided geometry only. Repeat after editing a copy.": "有限本の光線で両面の形状だけを調べます。コピー編集後は再検査してください。",
+    "With your Opaque settings": "手動の「不透明」指定を含めた結果",
+    "Without those settings, {count} faces are lost.": "手動指定を外した場合の消失は {count} 面です。",
+    "Select faces relying on Opaque": "「不透明」に依存する面を選択",
+    "Rim targets per frame, up to {used} of {limit}": "各フレームの開口の狙い点は最大 {used} 個（上限 {limit} 個）",
     "Manual Hide": "手動の隠す指定",
     "Example {index} of {total} at frame {frame}": "例 {index} / {total}、フレーム {frame}",
     "Reveals {face}": "新たに見える面は {face} です",
@@ -57,6 +61,7 @@ class UNDERWHERE_OT_change(ui.SafeOperator, Operator):
     bl_options = {'UNDO'}
     revision: StringProperty(options={'HIDDEN', 'SKIP_SAVE'})
     action: EnumProperty(translation_context=CTX, items=[
+        ('assumption_only', "Select faces relying on Opaque", ""),
         ('lost', "Select lost faces", ""), ('behind', "Select newly visible faces", ""),
         ('VIEW', "View ray", ""), ('BACK', "Return to frame {frame}", "")])
 
@@ -132,10 +137,17 @@ def draw(layout, context, report):
     line(layout, t("Rays {rays}, changed {changed}, frames {frames}",
                    rays=count("rays"), changed=count("changed"), frames=len(frames)))
     line(layout, t("Requested triangles sampled {seen} / {total}", seen=count("sampled"), total=count("triangles")))
+    line(layout, t("Rim targets per frame, up to {used} of {limit}",
+                   used=max(row["windows"] for row in frames), limit=max(row.get("window_limit", 0) for row in frames)))
     if any(row["limited"] for row in frames):
         ui.draw_warning(layout, t("Budget reached. Coverage is partial."))
     if any(row["ignored"] for row in frames):
         ui.draw_warning(layout, t("Unverified clothing materials were ignored."))
+    if result.get("uses_assumptions"):
+        line(layout, t("Without those settings, {count} faces are lost.", count=len(result["without_assumptions"])))
+        if result["assumption_only"]:
+            inspect(t("Select faces relying on Opaque"), 'assumption_only')
+        line(layout, t("With your Opaque settings"))
     line(layout, t("Faces lost {lost} · Manual hides {manual}",
                    lost=len(result["lost"]), manual=result["manual"]))
     line(layout, t("Newly visible Body faces {count}", count=len(result["behind"])))

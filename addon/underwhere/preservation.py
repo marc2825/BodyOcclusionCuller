@@ -1,6 +1,6 @@
 """Delete on a disposable mesh copy and verify data against the source domains."""
 from array import array
-from math import radians
+from math import atan2, degrees, isfinite, radians
 
 import bmesh
 import bpy
@@ -114,7 +114,29 @@ def _check_topology(source, mesh, ids, removed, by_face):
                      and edges[loop.edge_index] == other.edge_index, "face corners")
 
 
-def _restore_normals(source, mesh, corners):
+def _check_directions(actual, expected, diagnostics):
+    # A zero source normal carries no direction. Blender generates a fallback
+    # for that corner. A missing direction on a valid source still fails.
+    for normal, wanted in zip(actual, expected, strict=True):
+        _require(isfinite(wanted.length_squared) and isfinite(normal.length_squared),
+                 "non-finite custom normal")
+        if not wanted.length_squared:
+            diagnostics["undefined"] += 1
+            continue
+        _require(normal.length_squared, "custom normal direction")
+        # atan2 stays accurate for small angles with float32 mesh vectors.
+        angle = atan2(normal.cross(wanted).length, normal.dot(wanted))
+        _require(angle <= radians(1.0), "custom normal direction")
+        if angle > radians(.1):
+            diagnostics["rounded"] += 1
+            diagnostics["max_degrees"] = max(diagnostics["max_degrees"], degrees(angle))
+
+
+def normal_diagnostics():
+    return dict(undefined=0, rounded=0, max_degrees=0.0)
+
+
+def _restore_normals(source, mesh, corners, diagnostics):
     if not source.has_custom_normals or not corners:
         return
     source_layer = source.attributes.get("custom_normal")
@@ -126,9 +148,7 @@ def _restore_normals(source, mesh, corners):
     mesh.normals_split_custom_set(expected)
     mesh.update()
     _require(mesh.has_custom_normals and len(mesh.corner_normals) == len(expected), "custom normals")
-    tolerance = radians(0.1)
-    for normal, wanted in zip(mesh.corner_normals, expected):
-        _require(normal.vector.angle(wanted, float('inf')) <= tolerance, "custom normal direction")
+    _check_directions((n.vector for n in mesh.corner_normals), expected, diagnostics)
 
 
 def _runs(indices):
@@ -221,7 +241,7 @@ def _verify_attributes(source, mesh, ids):
         mesh.attributes.active = mesh.attributes[active.name]
 
 
-def delete_geometry(mesh, *, vertices=None, faces=None, source=None):
+def delete_geometry(mesh, *, vertices=None, faces=None, source=None, diagnostics=None):
     """Edit a dedicated output Mesh in place. Caller discards the entire copy on failure.
 
     Optional read-only source avoids an additional mesh copy. Returned domain
@@ -246,7 +266,8 @@ def delete_geometry(mesh, *, vertices=None, faces=None, source=None):
     try:
         ids = _delete(mesh, removed, by_face)
         _check_topology(original, mesh, ids, removed, by_face)
-        _restore_normals(original, mesh, ids['CORNER'])
+        _restore_normals(original, mesh, ids['CORNER'],
+                         normal_diagnostics() if diagnostics is None else diagnostics)
         _verify_attributes(original, mesh, ids)
         return ids
     except (IndexError, KeyError, RuntimeError, TypeError) as exc:

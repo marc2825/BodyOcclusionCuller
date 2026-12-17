@@ -184,7 +184,7 @@ class UNDERWHERE_OT_region_choice(ui.SafeOperator, Operator):
     def invoke(self, context, event):
         try:
             report, region, targets = self._checked_targets(context)
-            workflow.fresh_report(context, context.scene.underwhere)
+            workflow.choice_report(context, context.scene.underwhere)
             self._confirmed = (self.action, targets)
             after = _preview(report, targets, self.action)
             self._summary = [
@@ -211,7 +211,7 @@ class UNDERWHERE_OT_region_choice(ui.SafeOperator, Operator):
             _, _, targets = self._checked_targets(context)
             if hasattr(self, "_confirmed") and self._confirmed != (self.action, targets):
                 raise adapter.InputError(AGAIN)
-            # The regular editor checks all frames, evaluates a temporary copy,
+            # The regular editor checks freshness, evaluates a temporary copy,
             # commits the new revision, redraws the comparison and issues warnings.
             s = context.scene.underwhere
             return bpy.ops.underwhere.override('EXEC_DEFAULT', selected=True, action=self.action,

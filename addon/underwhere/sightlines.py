@@ -6,6 +6,8 @@ from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 from mathutils.kdtree import KDTree
 
+from .analysis import rim_surface
+
 CLOTHING = -1
 BACKGROUND = -2
 RAY_LIMIT = 32768
@@ -38,23 +40,47 @@ class Comparison:
         after = ([(i, corners) for i, corners in before if i not in hidden]
                  if retained is None else list(retained))
         self.ignored = 0
+        assumed = []
         for obj in state["occluders"]:
             offset = len(vertices)
             vertices.extend(obj["vertices"])
             mats = obj["materials"]
             for i, tri in obj["triangles"]:
                 slot = obj["material_indices"][i]
-                if not (0 <= slot < len(mats) and
-                        mats[slot]["verdict"] == "CONSTANT_OPAQUE_PRINCIPLED"):
-                    self.ignored += 1
-                    continue
+                mat = mats[slot] if 0 <= slot < len(mats) else {}
                 entry = (CLOTHING, tuple(offset + v for v in tri))
-                before.append(entry)
-                after.append(entry)
+                if (mat.get("verdict") == "CONSTANT_OPAQUE_PRINCIPLED" or
+                        mat.get("automatic_verdict") == "CONSTANT_OPAQUE_PRINCIPLED"):
+                    before.append(entry)
+                    after.append(entry)
+                elif mat.get("verdict") == "USER_ASSUMED_OPAQUE":
+                    assumed.append(entry)
+                else:
+                    self.ignored += 1
+        self.assumed = BVHTree.FromPolygons(vertices, [tri for _, tri in assumed],
+                                             all_triangles=True) if assumed else None
         self.before = _index(vertices, before)
         self.after = _index(vertices, after)
         # From any probe in the scene this distance places the eye outside.
         self.distance = 2 * Vector([max(axis) - min(axis) for axis in zip(*vertices)]).length
+
+    def compare(self, eye, direction, hidden):
+        """Run both opacity policies on exactly the same camera ray."""
+        first, point = _hit(self.before, eye, direction)
+        if first not in hidden:
+            return None
+        new, behind = _hit(self.after, eye, direction)
+        if new == first:
+            return None
+        if self.assumed is not None:
+            hit = self.assumed.ray_cast(eye, direction)[0]
+            if hit is not None:
+                depth = (hit-eye).length_squared
+                if depth < (point-eye).length_squared:
+                    return first, None, point  # lost only if assumptions are ignored
+                if behind is None or depth < (behind-eye).length_squared:
+                    new = CLOTHING
+        return first, new, point
 
     def trace(self, eye, direction):
         lost, point = _hit(self.before, eye, direction)
@@ -102,7 +128,7 @@ def windows(objects, limit=WINDOW_LIMIT):
     edges = []
     limited = False
     for obj in objects:
-        for p, q in _rim_segments(obj.get("opening_geometry", obj)):
+        for p, q in _rim_segments(rim_surface(obj.get("opening_geometry", obj))):
             if p == q:
                 limited = True
             else:
@@ -114,7 +140,7 @@ def windows(objects, limit=WINDOW_LIMIT):
         index.insert(mid, i)
     index.balance()
     pairs = {}
-    neighbors = min(32, len(edges))
+    neighbors = min(max(32, min(limit, 128)), len(edges))
     limited |= neighbors < len(edges)
     for i, (mid, tangent) in enumerate(edges):
         for _, j, gap in index.find_n(mid, neighbors):
@@ -161,18 +187,26 @@ def scan_steps(state, hidden, retained=None, limit=RAY_LIMIT, *, requested=None)
     targets = hidden if requested is None else requested
     triangles = [(i, tri) for i, tri in body["triangles"] if i in targets] if hidden else []
     stats = dict(triangles=len(triangles), sampled=0, rays=0, changed=0, windows=0,
-                 ignored=0, limited=False, examples={}, behind=set())
+                 ignored=0, limited=False, examples={}, behind=set(), assumed=False,
+                 without_assumptions=set(), without_changes=0)
     if not triangles:
         return stats
+    yield 0.0
     scene = Comparison(state, hidden, retained)
-    openings, capped = windows(state["occluders"])
+    yield 0.0
     directions = list(_directions())
+    window_limit = WINDOW_LIMIT
+    if limit > RAY_LIMIT:
+        window_limit = min(1024, max(WINDOW_LIMIT, limit // len(triangles) - len(directions)))
+    openings, capped = windows(state["occluders"], window_limit)
+    stats["assumed"] = scene.assumed is not None
+    stats["window_limit"] = window_limit
     per = max(1, min(len(openings)+len(directions), limit // len(triangles)))
     probes = _spread(triangles, limit)
     stats.update(sampled=len(probes), ignored=scene.ignored, windows=len(openings),
                  limited=capped or len(probes) < len(triangles) or per < len(openings)+len(directions))
     for k, (_, tri) in enumerate(probes):
-        if k % 64 == 0:
+        if k % max(1, min(64, 1024 // per)) == 0:
             yield k/len(probes)
         a, b, c = (Vector(body["vertices"][i]) for i in tri)
         point = .23*a + .36*b + .41*c
@@ -190,9 +224,14 @@ def scan_steps(state, hidden, retained=None, limit=RAY_LIMIT, *, requested=None)
             if not ray.length_squared:
                 stats["limited"] = True
                 continue
-            first, new, hit = scene.trace(point+scene.distance*ray, -ray)
+            change = scene.compare(point+scene.distance*ray, -ray, hidden)
             stats["rays"] += 1
-            if first not in hidden or first == new:
+            if change is None:
+                continue
+            first, new, hit = change
+            stats["without_assumptions"].add(first)
+            stats["without_changes"] += 1
+            if new is None:
                 continue
             stats["changed"] += 1
             if new >= 0:

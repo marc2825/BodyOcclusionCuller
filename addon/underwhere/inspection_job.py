@@ -19,6 +19,7 @@ class InspectionJob:
         self._iterator = self.steps(context)
         self._token = time.monotonic_ns()
         workflow.MODAL_OWNERS[self._key] = self._token
+        workflow.JOB_LABELS[self._key] = self.bl_label
         workflow.BUSY.add(self._key)
         self._previous = s.status, s.progress, s.cancel_requested
         s.cancel_requested = False
@@ -76,6 +77,7 @@ class InspectionJob:
                 self._timer = None
             if hasattr(self, "_token") and workflow.MODAL_OWNERS.get(self._key) == self._token:
                 workflow.MODAL_OWNERS.pop(self._key, None)
+                workflow.JOB_LABELS.pop(self._key, None)
                 workflow.BUSY.discard(self._key)
             if self in JOBS:
                 JOBS.remove(self)
